@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart';
 
 import 'change_auto_listen.dart';
 
+import 'package:collection/collection.dart';
+
 typedef AList<E> = AutoListenList<E>;
 
 extension type AutoListenList<E>(ValueNotifier<List<E>> target)
@@ -221,4 +223,55 @@ extension type AutoListenList<E>(ValueNotifier<List<E>> target)
   Iterable<E> where(bool Function(E element) test) => value.where(test);
 
   Iterable<T> whereType<T>() => value.whereType<T>();
+}
+
+extension ALNullableIterableExtensions<T extends Object> on AList<T?> {
+  Iterable<T> get nonNulls => value.nonNulls;
+}
+
+extension ALIterableExtensions<T> on AList<T> {
+  Iterable<(int, T)> get indexed => value.indexed;
+
+  T? get firstOrNull {
+    var iterator = value.iterator;
+    if (iterator.moveNext()) return iterator.current;
+    return null;
+  }
+
+  /// The last element of this iterable, or `null` if the iterable is empty.
+  ///
+  /// This computation may not be efficient.
+  /// The last value is potentially found by iterating the entire iterable
+  /// and temporarily storing every value.
+  /// The process only iterates the iterable once.
+  /// If iterating more than once is not a problem, it may be more efficient
+  /// for some iterables to do:
+  /// ```dart
+  /// var lastOrNull = iterable.isEmpty ? null : iterable.last;
+  /// ```
+  T? get lastOrNull => value.lastOrNull;
+
+  /// The single element of this iterator, or `null`.
+  ///
+  /// If the iterator has precisely one element, this is that element.
+  /// Otherwise, if the iterator has zero elements, or it has two or more,
+  /// the value is `null`.
+  T? get singleOrNull {
+    var iterator = value.iterator;
+    if (iterator.moveNext()) {
+      var result = iterator.current;
+      if (!iterator.moveNext()) return result;
+    }
+    return null;
+  }
+
+  /// The element at position [index] of this iterable, or `null`.
+  ///
+  /// The [index] is zero based, and must be non-negative.
+  ///
+  /// Returns the result of `elementAt(index)` if the iterable has
+  /// at least `index + 1` elements, and `null` otherwise.
+  T? elementAtOrNull(int index) {
+    return value.elementAtOrNull(index);
+  }
 }
