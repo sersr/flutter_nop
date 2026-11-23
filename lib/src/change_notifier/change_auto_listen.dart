@@ -68,9 +68,6 @@ final class AlScope<T> extends ValueListenable<T>
     _manager?._unmountScope(this);
     _manager = manager;
     manager._mountScope(this);
-    _value = null;
-    _isDirty = false;
-    _value = runScope<T>(builder);
   }
 
   var _isDirty = true;
@@ -79,6 +76,12 @@ final class AlScope<T> extends ValueListenable<T>
     if (_closed) return;
     if (_isDirty) return;
     _isDirty = true;
+
+    if (!hasListeners) {
+      _value = null;
+      return;
+    }
+
     if (_scheduled) return;
     _scheduled = true;
     scheduleMicrotask(_scheduleTask);
