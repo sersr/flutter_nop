@@ -13,7 +13,9 @@ mixin Node {
   final _groupPointers = <Object?, Map<Type, NopListener>>{};
 
   int get length => _groupPointers.values.fold(
-      0, (previousValue, element) => previousValue + element.values.length);
+    0,
+    (previousValue, element) => previousValue + element.values.length,
+  );
 
   bool containsKey(Object? group, Type t) {
     return _groupPointers[group]?.containsKey(t) ?? false;
@@ -27,7 +29,11 @@ mixin Node {
   }
 
   void addListener(
-      Type t, NopListener listener, Object? groupName, int? position) {
+    Type t,
+    NopListener listener,
+    Object? groupName,
+    int? position,
+  ) {
     assert(!containsKey(groupName, t), t);
     _groupPointers.putIfAbsent(groupName, () => {})[t] = listener;
     listener.onAddDependence(this);
@@ -35,9 +41,13 @@ mixin Node {
       position = position == null ? null : position! + 1;
       return true;
     }());
-    assert(listener.length <= 1 ||
-        Log.w('${listener.label} Add: ${listener.length}.',
-            position: position ?? 0));
+    assert(
+      listener.length <= 1 ||
+          Log.w(
+            '${listener.label} Add: ${listener.length}.',
+            position: position ?? 0,
+          ),
+    );
   }
 
   void visitListener(ListenerVisitor visitor) {
@@ -81,8 +91,10 @@ mixin Node {
   NopListener? findTypeElement(Type t, Object? groupName) {
     NopListener? listener;
 
-    visitElement((current) =>
-        (listener = current.findCurrentTypeArg(t, groupName)) != null);
+    visitElement(
+      (current) =>
+          (listener = current.findCurrentTypeArg(t, groupName)) != null,
+    );
 
     return listener;
   }
@@ -118,9 +130,11 @@ mixin Node {
     if (identical(listener?.data, data)) {
       final singletonEnabled = data is NopLifecycle && data.singletonEnabled;
       if (!singletonEnabled) {
-        throw StateError('${data.runtimeType} must be a new object.\n'
-            'group: <${listener!.group}> => <$groupName>.\n'
-            '<$groupName> will be ignored if NopLifeCycle.singletonEnabled is true.');
+        throw StateError(
+          '${data.runtimeType} must be a new object.\n'
+          'group: <${listener!.group}> => <$groupName>.\n'
+          '<$groupName> will be ignored if NopLifeCycle.singletonEnabled is true.',
+        );
       }
     }
 
@@ -143,8 +157,12 @@ mixin Node {
 
       return listener;
     } else {
-      assert(Log.w('${listener.label} ignore group: $groupName.',
-          position: position ?? 0));
+      assert(
+        Log.w(
+          '${listener.label} ignore group: $groupName.',
+          position: position ?? 0,
+        ),
+      );
 
       if (!popped && listener.popped && data is NopLifecycle) {
         data.reInitSingleton();
@@ -187,8 +205,13 @@ mixin Node {
     return listener;
   }
 
-  static T defaultGetData<T>(Type alias, Node? current, Node globalDependence,
-      Object? groupName, int? position) {
+  static T defaultGetData<T>(
+    Type alias,
+    Node? current,
+    Node globalDependence,
+    Object? groupName,
+    int? position,
+  ) {
     assert(T != dynamic, Log.w('error.', position: position ?? 0));
 
     assert(() {
@@ -199,7 +222,8 @@ mixin Node {
       return globalDependence.getListener(alias, groupName, position).data;
     }
 
-    var listener = current.findCurrentTypeArg(alias, groupName) ??
+    var listener =
+        current.findCurrentTypeArg(alias, groupName) ??
         globalDependence.findTypeElement(alias, groupName);
 
     if (listener == null) {
@@ -216,9 +240,14 @@ mixin Node {
   }
 
   static T? defaultFindData<T>(
-      Type t, Node? current, Node globalDependence, Object? groupName) {
+    Type t,
+    Node? current,
+    Node globalDependence,
+    Object? groupName,
+  ) {
     assert(T != dynamic);
-    final listener = current?.findTypeElement(t, groupName) ??
+    final listener =
+        current?.findTypeElement(t, groupName) ??
         globalDependence.findTypeElement(t, groupName);
     return listener?.data;
   }

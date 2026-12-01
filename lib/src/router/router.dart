@@ -54,7 +54,10 @@ class NRouter
     this.updateLocation = false,
   }) {
     routerDelegate = NRouterDelegate(
-        restorationId: restorationId, rootPage: rootPage, router: this);
+      restorationId: restorationId,
+      rootPage: rootPage,
+      router: this,
+    );
     routerDelegate.init(params, extra, groupId);
   }
   final NPageMain rootPage;
@@ -113,20 +116,32 @@ class NRouter
     return routerDelegate.build(context);
   }
 
-  RouteQueueEntry go(String location,
-      {Map<String, dynamic> params = const {},
-      Map<String, dynamic>? extra,
-      Object? groupId}) {
-    return routerDelegate.go(location,
-        params: params, extra: extra, groupId: groupId);
+  RouteQueueEntry go(
+    String location, {
+    Map<String, dynamic> params = const {},
+    Map<String, dynamic>? extra,
+    Object? groupId,
+  }) {
+    return routerDelegate.go(
+      location,
+      params: params,
+      extra: extra,
+      groupId: groupId,
+    );
   }
 
-  RouteQueueEntry goPage(NPage page,
-      {Map<String, dynamic> params = const {},
-      Map<String, dynamic>? extra,
-      Object? groupId}) {
-    return routerDelegate.goPage(page,
-        params: params, extra: extra, groupId: groupId);
+  RouteQueueEntry goPage(
+    NPage page, {
+    Map<String, dynamic> params = const {},
+    Map<String, dynamic>? extra,
+    Object? groupId,
+  }) {
+    return routerDelegate.goPage(
+      page,
+      params: params,
+      extra: extra,
+      groupId: groupId,
+    );
   }
 
   RouteQueueEntry goUntil(String location, UntilFn until) {
@@ -183,11 +198,19 @@ class NRouter
     }
 
     return Node.defaultGetData(
-        getAlias(T), dependence, globalDependence, group, position);
+      getAlias(T),
+      dependence,
+      globalDependence,
+      group,
+      position,
+    );
   }
 
-  T? find<T>(
-      {BuildContext? context, Object? group, bool useEntryGroup = true}) {
+  T? find<T>({
+    BuildContext? context,
+    Object? group,
+    bool useEntryGroup = true,
+  }) {
     final dependence = getRouteDependence(context);
 
     if (context != null && useEntryGroup) {
@@ -196,7 +219,11 @@ class NRouter
     }
 
     return Node.defaultFindData(
-        getAlias(T), dependence, globalDependence, group);
+      getAlias(T),
+      dependence,
+      globalDependence,
+      group,
+    );
   }
 
   @override

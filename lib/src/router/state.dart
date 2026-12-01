@@ -2,11 +2,7 @@ part of 'router.dart';
 
 extension GetTypeStateExt on State<StatefulWidget> {
   /// [group] shared group
-  T getType<T>({
-    Object? group,
-    bool useEntryGroup = true,
-    int? position = 1,
-  }) {
+  T getType<T>({Object? group, bool useEntryGroup = true, int? position = 1}) {
     return Green.of(
       context,
       group: group,
@@ -26,11 +22,7 @@ extension GetTypeStateExt on State<StatefulWidget> {
 
 extension GetTypeExt on BuildContext {
   /// [group] shared group
-  T getType<T>({
-    Object? group,
-    bool useEntryGroup = true,
-    int? position = 1,
-  }) {
+  T getType<T>({Object? group, bool useEntryGroup = true, int? position = 1}) {
     return Green.of(
       this,
       group: group,
@@ -50,17 +42,10 @@ extension GetTypeExt on BuildContext {
 
 /// state manager
 class Green<C> extends StatefulWidget {
-  const Green({
-    super.key,
-    this.create,
-    required this.child,
-  }) : value = null;
+  const Green({super.key, this.create, required this.child}) : value = null;
 
-  const Green.value({
-    super.key,
-    this.value,
-    required this.child,
-  }) : create = null;
+  const Green.value({super.key, this.value, required this.child})
+    : create = null;
 
   final Widget child;
   final C Function(BuildContext context)? create;
@@ -80,19 +65,26 @@ class Green<C> extends StatefulWidget {
     final router = NRouter.of(context);
     return _GreenState.getLocal<T>(context, group, router, position) ??
         router.getType<T>(
-            context: context,
-            group: group,
-            useEntryGroup: useEntryGroup,
-            position: position);
+          context: context,
+          group: group,
+          useEntryGroup: useEntryGroup,
+          position: position,
+        );
   }
 
-  static T? find<T>(BuildContext context,
-      {Object? group, bool useEntryGroup = true}) {
+  static T? find<T>(
+    BuildContext context, {
+    Object? group,
+    bool useEntryGroup = true,
+  }) {
     final router = NRouter.of(context);
 
     return _GreenState.getLocal<T>(context, group, router) ??
         router.find<T>(
-            context: context, group: group, useEntryGroup: useEntryGroup);
+          context: context,
+          group: group,
+          useEntryGroup: useEntryGroup,
+        );
   }
 
   @override
@@ -100,8 +92,12 @@ class Green<C> extends StatefulWidget {
 }
 
 class _GreenState<C> extends State<Green<C>> {
-  static T? getLocal<T>(BuildContext context, Object? group, NRouter router,
-      [int? position]) {
+  static T? getLocal<T>(
+    BuildContext context,
+    Object? group,
+    NRouter router, [
+    int? position,
+  ]) {
     if (group != null) return null;
 
     var state = context.findAncestorStateOfType<_GreenState>();
@@ -163,7 +159,12 @@ class _GreenState<C> extends State<Green<C>> {
       listener = RouteListener(router);
       listener.scope = NopShareScope.unique;
       listener.initWithFirstDependence(
-          dependence ?? router.globalDependence, data, null, C, position);
+        dependence ?? router.globalDependence,
+        data,
+        null,
+        C,
+        position,
+      );
     }
 
     _local = listener;

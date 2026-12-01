@@ -3,7 +3,11 @@ part of 'router.dart';
 typedef PageBuilder<S> = RouteQueueEntryPage<S> Function(RouteQueueEntry entry);
 typedef RedirectBuilder = RouteQueueEntry Function(RouteQueueEntry entry);
 typedef ErrorPageBuilder = RouteQueueEntry Function(
-    String location, Map params, Map extra, Object? groupId);
+  String location,
+  Map params,
+  Map extra,
+  Object? groupId,
+);
 
 /// ```dart
 /// class JsonData {
@@ -92,12 +96,20 @@ class NPageMain extends NPage {
   final ErrorPageBuilder? errorPageBuilder;
 
   RouteQueueEntry errorBuild(
-      String location, Map params, Map extra, Object? groupId) {
+    String location,
+    Map params,
+    Map extra,
+    Object? groupId,
+  ) {
     if (errorPageBuilder != null) {
       return errorPageBuilder!(location, params, extra, groupId);
     }
     return RouteQueueEntry.error(
-        path: location, params: params, queryParams: extra, groupId: groupId);
+      path: location,
+      params: params,
+      queryParams: extra,
+      groupId: groupId,
+    );
   }
 
   final bool relative;
@@ -128,8 +140,11 @@ class NPageMain extends NPage {
     }
   }
 
-  NPage? getPageFromLocation(String location,
-      [Map<String, dynamic>? params, Map<String, dynamic>? keys]) {
+  NPage? getPageFromLocation(
+    String location, [
+    Map<String, dynamic>? params,
+    Map<String, dynamic>? keys,
+  ]) {
     return NPage.resolve(this, location, params, keys);
   }
 }
@@ -166,11 +181,16 @@ class MaterialIgnorePage<T> extends MaterialPage<T> with RouteQueueEntryPage {
   @override
   Route<T> createRoute(BuildContext context) {
     return _MaterialIgnorePageRoute(
-        page: this, allowSnapshotting: allowSnapshotting);
+      page: this,
+      allowSnapshotting: allowSnapshotting,
+    );
   }
 
   static Widget wrap(
-      BuildContext context, RouteQueueEntry entry, Widget child) {
+    BuildContext context,
+    RouteQueueEntry entry,
+    Widget child,
+  ) {
     if (entry.isErrorEntry) return child;
 
     final bucket = RouteRestorable.maybeOf(context)?.bucket;
@@ -178,10 +198,7 @@ class MaterialIgnorePage<T> extends MaterialPage<T> with RouteQueueEntryPage {
 
     return UnmanagedRestorationScope(
       bucket: bucket,
-      child: RestorationScope(
-        restorationId: entry.restorationId,
-        child: child,
-      ),
+      child: RestorationScope(restorationId: entry.restorationId, child: child),
     );
   }
 }
@@ -213,12 +230,20 @@ class _MaterialIgnorePageRoute<T> extends PageRoute<T>
   String get debugLabel => '${super.debugLabel}(${_page.name})';
 
   @override
-  Widget buildTransitions(BuildContext context, Animation<double> animation,
-      Animation<double> secondaryAnimation, Widget child) {
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
     final v = animation.status != AnimationStatus.completed;
     child = IgnorePointer(ignoring: v, child: child);
-    return super
-        .buildTransitions(context, animation, secondaryAnimation, child);
+    return super.buildTransitions(
+      context,
+      animation,
+      secondaryAnimation,
+      child,
+    );
   }
 }
 
@@ -245,42 +270,44 @@ class NPage {
 
   final RedirectBuilder? redirectBuilder;
 
-  static final errorNPage = NPage(pageBuilder: (entry) {
-    return MaterialIgnorePage(
-      entry: entry,
-      child: ColoredBox(
-        color: Colors.white,
-        child: Stack(
-          children: [
-            ErrorWidget.withDetails(message: 'error path: ${entry.path}'),
-            Positioned(
-              left: 8,
-              top: 50,
-              child: Material(
-                color: Colors.transparent,
-                shape: const CircleBorder(),
-                clipBehavior: Clip.hardEdge,
-                child: InkWell(
-                  onTap: () {
-                    assert(entry.isTopPage);
-                    entry.remove();
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.all(8.0),
-                    child: Icon(
-                      Icons.adaptive.arrow_back,
-                      color: Colors.white,
-                      size: 28,
+  static final errorNPage = NPage(
+    pageBuilder: (entry) {
+      return MaterialIgnorePage(
+        entry: entry,
+        child: ColoredBox(
+          color: Colors.white,
+          child: Stack(
+            children: [
+              ErrorWidget.withDetails(message: 'error path: ${entry.path}'),
+              Positioned(
+                left: 8,
+                top: 50,
+                child: Material(
+                  color: Colors.transparent,
+                  shape: const CircleBorder(),
+                  clipBehavior: Clip.hardEdge,
+                  child: InkWell(
+                    onTap: () {
+                      assert(entry.isTopPage);
+                      entry.remove();
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.all(8.0),
+                      child: Icon(
+                        Icons.adaptive.arrow_back,
+                        color: Colors.white,
+                        size: 28,
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
-    );
-  });
+      );
+    },
+  );
 
   RouteQueueEntry redirect(RouteQueueEntry entry, {RedirectBuilder? builder}) {
     if (redirectBuilder == null) return builder?.call(entry) ?? entry;
@@ -433,13 +460,22 @@ class NPage {
     return buffer.toString();
   }
 
-  static NPage? resolve(NPageMain root, String location,
-      Map<String, dynamic>? params, Map<String, dynamic>? keys) {
+  static NPage? resolve(
+    NPageMain root,
+    String location,
+    Map<String, dynamic>? params,
+    Map<String, dynamic>? keys,
+  ) {
     return _resolve(root, location, root.relative, params, keys);
   }
 
-  static NPage? _resolve(NPage current, String location, bool relative,
-      Map<String, dynamic>? params, Map<String, dynamic>? keys) {
+  static NPage? _resolve(
+    NPage current,
+    String location,
+    bool relative,
+    Map<String, dynamic>? params,
+    Map<String, dynamic>? keys,
+  ) {
     final hasKeys = keys != null && keys.isNotEmpty;
     final pathEq = current.fullPath == location;
 

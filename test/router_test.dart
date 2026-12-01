@@ -5,11 +5,14 @@ import 'package:flutter_nop/router.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 R _printZoned<R>(R Function() body) {
-  return runZoned(body, zoneSpecification: ZoneSpecification(
-    print: (self, parent, zone, line) {
-      Zone.root.print(line);
-    },
-  ));
+  return runZoned(
+    body,
+    zoneSpecification: ZoneSpecification(
+      print: (self, parent, zone, line) {
+        Zone.root.print(line);
+      },
+    ),
+  );
 }
 
 void main() {
@@ -25,17 +28,25 @@ void main() {
         path: '/',
         pages: [
           NPage(path: '/hello', pageBuilder: builder),
-          NPage(path: '/path', pageBuilder: builder, pages: [
-            NPage(path: '/to/other', pageBuilder: builder, pages: [
-              NPage(path: '/hello', pageBuilder: builder),
-            ]),
-            NPage(path: '/hello/:user', pageBuilder: builder, pages: [
-              // 支持空路径名称
-              NPage(pageBuilder: builder, pages: [
-                nPage,
-              ]),
-            ]),
-          ]),
+          NPage(
+            path: '/path',
+            pageBuilder: builder,
+            pages: [
+              NPage(
+                path: '/to/other',
+                pageBuilder: builder,
+                pages: [NPage(path: '/hello', pageBuilder: builder)],
+              ),
+              NPage(
+                path: '/hello/:user',
+                pageBuilder: builder,
+                pages: [
+                  // 支持空路径名称
+                  NPage(pageBuilder: builder, pages: [nPage]),
+                ],
+              ),
+            ],
+          ),
         ],
       );
 
@@ -49,7 +60,9 @@ void main() {
 
       final userNewParams = <String, dynamic>{};
       final userNewPage = root.getPageFromLocation(
-          '/path/hello/newUser//new/131231', userNewParams);
+        '/path/hello/newUser//new/131231',
+        userNewParams,
+      );
 
       expect(userNewPage != null, true);
       expect(userNewPage!.fullPath, '/path/hello/:user//new/:bookId');

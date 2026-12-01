@@ -139,8 +139,12 @@ class RouteQueue with ChangeNotifier, _RouteQueueMixin {
   }
 
   @override
-  void insert(RouteQueueEntry entry,
-      {RouteQueueEntry? after, bool update = true, bool replace = false}) {
+  void insert(
+    RouteQueueEntry entry, {
+    RouteQueueEntry? after,
+    bool update = true,
+    bool replace = false,
+  }) {
     super.insert(entry, after: after);
     if (update) {
       _updateRouteInfo(replace);
@@ -185,7 +189,10 @@ class RouteQueue with ChangeNotifier, _RouteQueueMixin {
 
       SystemNavigator.selectMultiEntryHistory();
       SystemNavigator.routeInformationUpdated(
-          uri: Uri.tryParse(_current!.path), state: state, replace: replace);
+        uri: Uri.tryParse(_current!.path),
+        state: state,
+        replace: replace,
+      );
     }
   }
 
@@ -300,9 +307,7 @@ class RouteQueue with ChangeNotifier, _RouteQueueMixin {
       r = r._next;
     }
 
-    return {
-      'list': list,
-    };
+    return {'list': list};
   }
 }
 
@@ -407,8 +412,8 @@ class RouteQueueEntry with _RouteQueueEntryMixin implements LogPretty {
     required this._pageKey,
     Object? groupId,
     this.queryParams = const {},
-  })  : _groupId = NPage.ignoreToken(groupId),
-        _id = nPage._newRouteId;
+  }) : _groupId = NPage.ignoreToken(groupId),
+       _id = nPage._newRouteId;
 
   static RouteQueueEntry error({
     required String path,
@@ -534,16 +539,15 @@ class RouteQueueEntry with _RouteQueueEntryMixin implements LogPretty {
   }
 
   static bool canParse(Map? json) {
-    if (json
-        case {
-          'path': String? _,
-          'params': Map _,
-          'queryParams': Map _,
-          'groupId': Object? _,
-          'index': int _,
-          'id': int _,
-          'pageKey': String _,
-        }) {
+    if (json case {
+      'path': String? _,
+      'params': Map _,
+      'queryParams': Map _,
+      'groupId': Object? _,
+      'index': int _,
+      'id': int _,
+      'pageKey': String _,
+    }) {
       return true;
     }
 
@@ -551,16 +555,15 @@ class RouteQueueEntry with _RouteQueueEntryMixin implements LogPretty {
   }
 
   static RouteQueueEntry fromJson(Map json, NRouterDelegate delegate) {
-    if (json
-        case {
-          'path': String? path,
-          'params': Map params,
-          'queryParams': Map queryParams,
-          'groupId': Object? groupId,
-          'index': int index,
-          'id': int id,
-          'pageKey': String pageKey,
-        }) {
+    if (json case {
+      'path': String? path,
+      'params': Map params,
+      'queryParams': Map queryParams,
+      'groupId': Object? groupId,
+      'index': int index,
+      'id': int id,
+      'pageKey': String pageKey,
+    }) {
       final root = delegate.rootPage;
       final route = root.getNPageFromIndex(index)!;
 
@@ -584,10 +587,7 @@ class RouteQueueEntry with _RouteQueueEntryMixin implements LogPretty {
     var ps = NRouterJsonTransfrom.encodeMap(params);
     final qps = NRouterJsonTransfrom.encodeMap(queryParams);
     if (isErrorEntry) {
-      return {
-        'page': path,
-        'isErrorPage': true,
-      };
+      return {'page': path, 'isErrorPage': true};
     }
     return {
       'path': detail ? path : _path,
@@ -645,8 +645,11 @@ mixin _RouteQueueEntryMixin {
 
   void _onRemove(RouteQueue root, bool refresh, bool update);
 
-  void _removeCurrent(
-      {dynamic result, bool refresh = true, bool update = true}) {
+  void _removeCurrent({
+    dynamic result,
+    bool refresh = true,
+    bool update = true,
+  }) {
     if (_disposed) return;
 
     final root = _queue;
