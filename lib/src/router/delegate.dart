@@ -25,8 +25,11 @@ class RouteRestorable extends StatefulWidget {
 }
 
 class _NRouterScope extends InheritedWidget {
-  const _NRouterScope(
-      {required this.routeQueue, this.state, required super.child});
+  const _NRouterScope({
+    required this.routeQueue,
+    this.state,
+    required super.child,
+  });
   final RouteQueue routeQueue;
   final RouteRestorableState? state;
 
@@ -44,7 +47,10 @@ class RouteRestorableState extends State<RouteRestorable>
   @override
   Widget build(BuildContext context) {
     return _NRouterScope(
-        routeQueue: routeQueue, state: this, child: widget.child);
+      routeQueue: routeQueue,
+      state: this,
+      child: widget.child,
+    );
   }
 
   /// internal state
@@ -92,8 +98,10 @@ class RouteRestorableState extends State<RouteRestorable>
 
         final realParams = <String, dynamic>{};
 
-        final route =
-            delegate.rootPage.getPageFromLocation(uri.path, realParams);
+        final route = delegate.rootPage.getPageFromLocation(
+          uri.path,
+          realParams,
+        );
         if (route == null) {
           return SynchronousFuture(false);
         }
@@ -130,8 +138,11 @@ class RouteRestorableState extends State<RouteRestorable>
 
 class NRouterDelegate extends RouterDelegate<RouteQueue>
     with PopNavigatorRouterDelegateMixin, ChangeNotifier {
-  NRouterDelegate(
-      {this.restorationId, required this.rootPage, required this.router});
+  NRouterDelegate({
+    this.restorationId,
+    required this.rootPage,
+    required this.router,
+  });
   final String? restorationId;
   final NPageMain rootPage;
   final NRouter router;
@@ -154,8 +165,12 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
       entry = _parse(defaultName);
     }
 
-    entry ??=
-        createEntry(rootPage, params: params, extra: extra, groupId: groupId);
+    entry ??= createEntry(
+      rootPage,
+      params: params,
+      extra: extra,
+      groupId: groupId,
+    );
 
     routeQueue.insert(entry);
     assert(routeQueue.current == entry);
@@ -213,10 +228,12 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
 
   RouteQueue get routeQueue => _routeQueue;
 
-  RouteQueueEntry _parse(String location,
-      {Map<String, dynamic> params = const {},
-      Map<String, dynamic>? extra,
-      Object? groupId}) {
+  RouteQueueEntry _parse(
+    String location, {
+    Map<String, dynamic> params = const {},
+    Map<String, dynamic>? extra,
+    Object? groupId,
+  }) {
     final uri = Uri.parse(location);
 
     String? path = location;
@@ -246,8 +263,10 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
   }
 
   RouteQueueEntry _redirect(RouteQueueEntry entry) {
-    final newEntry =
-        entry.nPage.redirect(entry, builder: rootPage.redirectBuilder);
+    final newEntry = entry.nPage.redirect(
+      entry,
+      builder: rootPage.redirectBuilder,
+    );
 
     assert(newEntry.pageKey == entry.pageKey);
     return newEntry;
@@ -270,10 +289,12 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
     return entry;
   }
 
-  RouteQueueEntry createEntry(NPage page,
-      {Map<String, dynamic> params = const {},
-      Map<String, dynamic>? extra,
-      Object? groupId}) {
+  RouteQueueEntry createEntry(
+    NPage page, {
+    Map<String, dynamic> params = const {},
+    Map<String, dynamic>? extra,
+    Object? groupId,
+  }) {
     // assert(rootPage.contains(page));
 
     return RouteQueueEntry(
@@ -288,8 +309,9 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
   final random = Random();
 
   ValueKey<String> newPageKey({String prefix = 'n+'}) {
-    final key =
-        String.fromCharCodes(List.generate(24, (_) => random.nextInt(97) + 33));
+    final key = String.fromCharCodes(
+      List.generate(24, (_) => random.nextInt(97) + 33),
+    );
 
     return ValueKey('$prefix$key');
   }
@@ -300,22 +322,34 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
     return rootPage.getPageFromLocation(path) != null;
   }
 
-  RouteQueueEntry go(String location,
-      {Map<String, dynamic> params = const {},
-      Map<String, dynamic>? extra,
-      Object? groupId}) {
-    final entry =
-        _parse(location, params: params, extra: extra, groupId: groupId);
+  RouteQueueEntry go(
+    String location, {
+    Map<String, dynamic> params = const {},
+    Map<String, dynamic>? extra,
+    Object? groupId,
+  }) {
+    final entry = _parse(
+      location,
+      params: params,
+      extra: extra,
+      groupId: groupId,
+    );
 
     return _run(entry);
   }
 
-  RouteQueueEntry goPage(NPage page,
-      {Map<String, dynamic> params = const {},
-      Map<String, dynamic>? extra,
-      Object? groupId}) {
-    final entry =
-        createEntry(page, params: params, extra: extra, groupId: groupId);
+  RouteQueueEntry goPage(
+    NPage page, {
+    Map<String, dynamic> params = const {},
+    Map<String, dynamic>? extra,
+    Object? groupId,
+  }) {
+    final entry = createEntry(
+      page,
+      params: params,
+      extra: extra,
+      groupId: groupId,
+    );
     return _run(entry);
   }
 
@@ -325,10 +359,15 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
     Map<String, dynamic>? extra,
     Object? groupId,
     Object? result,
+    bool animated = true,
   }) {
-    final entry =
-        _parse(location, params: params, extra: extra, groupId: groupId);
-    return _goReplacement(entry, result);
+    final entry = _parse(
+      location,
+      params: params,
+      extra: extra,
+      groupId: groupId,
+    );
+    return _goReplacement(entry, result, animated);
   }
 
   RouteQueueEntry goPageRepalcement(
@@ -338,20 +377,30 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
     Map<String, dynamic>? extra,
     Object? groupId,
     Object? result,
+    bool animated = true,
   }) {
-    final entry =
-        createEntry(page, params: params, extra: extra, groupId: groupId);
-    return _goReplacement(entry, result);
+    final entry = createEntry(
+      page,
+      params: params,
+      extra: extra,
+      groupId: groupId,
+    );
+    return _goReplacement(entry, result, animated);
   }
 
-  RouteQueueEntry _goReplacement(RouteQueueEntry entry, Object? result) {
+  RouteQueueEntry _goReplacement(
+    RouteQueueEntry entry,
+    Object? result,
+    bool animated,
+  ) {
     final queue = _routeQueue;
 
     final topRoute = _observer.topRoute;
     bool removed = false;
+    RouteQueueEntry? topEntry;
 
     if (topRoute != null) {
-      final topEntry = queue.getEntry(topRoute);
+      topEntry = queue.getEntry(topRoute);
       if (topEntry == null) {
         assert(topRoute.isActive && topRoute.isCurrent);
 
@@ -368,6 +417,11 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
     }
     if (!removed) queue.current?._removeCurrent(result: result, update: false);
     final newEntry = _redirect(entry);
+
+    if (topEntry != null && !animated) {
+      newEntry.replace(topEntry.pageKey);
+    }
+
     queue.insert(newEntry, replace: !removed);
     return newEntry;
   }
@@ -388,10 +442,13 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
     return go(location);
   }
 
-  RouteQueueEntry goPageUntil(NPage page, UntilFn test,
-      {Map<String, dynamic> params = const {},
-      Map<String, dynamic>? extra,
-      Object? groupId}) {
+  RouteQueueEntry goPageUntil(
+    NPage page,
+    UntilFn test, {
+    Map<String, dynamic> params = const {},
+    Map<String, dynamic>? extra,
+    Object? groupId,
+  }) {
     popUntilNav(test);
     return goPage(page, params: params, extra: extra, groupId: groupId);
   }
@@ -425,8 +482,12 @@ class RouterAction {
     Map<String, dynamic> params = const {},
     Map<String, dynamic>? extra,
     Object? groupId,
-  }) : baseEntry = router.routerDelegate
-            .createEntry(page, params: params, extra: extra, groupId: groupId);
+  }) : baseEntry = router.routerDelegate.createEntry(
+         page,
+         params: params,
+         extra: extra,
+         groupId: groupId,
+       );
 
   final RouteQueueEntry baseEntry;
   final NRouter router;
@@ -440,7 +501,7 @@ class RouterAction {
     return go();
   }
 
-  RouteQueueEntry goReplacement({Object? result}) {
-    return router.routerDelegate._goReplacement(baseEntry, result);
+  RouteQueueEntry goReplacement({Object? result, bool animated = true}) {
+    return router.routerDelegate._goReplacement(baseEntry, result, animated);
   }
 }
