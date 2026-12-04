@@ -437,6 +437,17 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
     });
   }
 
+  void popUntilWithResult<T extends Object?>(UntilFn test, T? result) {
+    final nav = navigatorKey.currentState;
+    if (nav == null) return;
+    nav.popUntilWithResult<T>((route) {
+      if (route.settings case RouteQueueEntryPage page) {
+        return test(page.entry, route);
+      }
+      return test(null, route);
+    }, result);
+  }
+
   RouteQueueEntry goUntil(String location, UntilFn test) {
     popUntilNav(test);
     return go(location);

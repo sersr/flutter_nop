@@ -152,6 +152,10 @@ class NRouter
     routerDelegate.popUntil(test);
   }
 
+  void popUntilWithResult<T extends Object?>(UntilFn test, T? result) {
+    routerDelegate.popUntilWithResult<T>(test, result);
+  }
+
   void pop([Object? result]) {
     routerDelegate.pop(result);
   }
