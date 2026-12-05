@@ -115,7 +115,7 @@ final class AlScopeAsync<T> extends ValueListenable<T?>
   AlScopeAsync.val(
     this.builder, {
     this.retryDuration = const Duration(seconds: 30),
-  });
+  }) : assert(retryDuration >= .zero);
 
   final Duration retryDuration;
   AlScopeManager? _manager;
@@ -145,6 +145,40 @@ final class AlScopeAsync<T> extends ValueListenable<T?>
   }
 
   var _isError = false;
+  Completer<T>? _errorCompleter;
+
+  Future<T>? _errorFuture() {
+    if (!_isError) return null;
+    if (!enabled) return null;
+
+    final timer = _nextTimer;
+    if (timer == null || !timer.isActive) {
+      _nextTimer?.cancel();
+      _nextTimer = Timer(retryDuration, _runTask);
+    }
+
+    if (_errorCompleter case var c? when !c.isCompleted) {
+      return c.future;
+    }
+    final c = _errorCompleter = Completer<T>();
+    return c.future;
+  }
+
+  void _completeValue(T v) {
+    if (_errorCompleter case var c? when !c.isCompleted) {
+      c.complete(v);
+    }
+
+    _errorCompleter = null;
+  }
+
+  void _completeError(Object e, StackTrace s) {
+    if (_errorCompleter case var c? when !c.isCompleted) {
+      c.completeError(e, s);
+    }
+
+    _errorCompleter = null;
+  }
 
   Timer? _nextTimer;
   void _scheduleTask() {
@@ -153,11 +187,7 @@ final class AlScopeAsync<T> extends ValueListenable<T?>
     _scheduled = true;
 
     if (_isError) {
-      if (_nextTimer case var t? when t.isActive) {
-        return;
-      }
-      _nextTimer?.cancel();
-      _nextTimer = Timer(retryDuration, _runTask);
+      _errorFuture();
       return;
     }
 
@@ -179,11 +209,13 @@ final class AlScopeAsync<T> extends ValueListenable<T?>
         _value = value;
         _isDirty = false;
       }
+      _completeValue(_value ?? value);
       notifyListeners();
-    } catch (e) {
+    } catch (e, s) {
       if (local == _key) {
         _isError = true;
       }
+      _completeError(e, s);
     }
   }
 
@@ -213,6 +245,7 @@ final class AlScopeAsync<T> extends ValueListenable<T?>
   }
 
   Future<T>? _valueAsyncSingle;
+
   Future<T> get valueAsync {
     autoListen();
     if (_value case T v when !_isDirty) {
@@ -226,14 +259,21 @@ final class AlScopeAsync<T> extends ValueListenable<T?>
     if (_valueAsyncSingle case var v?) {
       return v;
     }
+
+    if (_errorFuture() case var v?) {
+      return v;
+    }
+
     _isError = false;
     final local = _newKey();
+
     return _valueAsyncSingle = runScope<Future<T>>(builder)
       ..then((v) {
         _valueAsyncSingle = null;
         if (local == _key) {
           _value = v;
           _isDirty = false;
+          _completeValue(v);
         }
       })
       ..catchError((e, s) {
