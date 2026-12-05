@@ -145,6 +145,12 @@ final class AlScopeAsync<T> extends ValueListenable<T?>
   }
 
   var _isError = false;
+
+  void _setError() {
+    _isError = true;
+    _errorFuture();
+  }
+
   Completer<T>? _errorCompleter;
 
   Future<T>? _errorFuture() {
@@ -157,7 +163,7 @@ final class AlScopeAsync<T> extends ValueListenable<T?>
       _nextTimer = Timer(retryDuration, _runTask);
     }
 
-    if (_errorCompleter case var c? when !c.isCompleted) {
+    if (_errorCompleter case var c?) {
       return c.future;
     }
     final c = _errorCompleter = Completer<T>();
@@ -203,6 +209,7 @@ final class AlScopeAsync<T> extends ValueListenable<T?>
     if (!enabled) return;
     final local = _newKey();
     _isError = false;
+    _isDirty = false;
     try {
       final value = await runScope<Future<T>>(builder);
       if (local == _key) {
@@ -213,7 +220,8 @@ final class AlScopeAsync<T> extends ValueListenable<T?>
       notifyListeners();
     } catch (e, s) {
       if (local == _key) {
-        _isError = true;
+        _setError();
+        _isDirty = true;
       }
       _completeError(e, s);
     }
@@ -252,10 +260,6 @@ final class AlScopeAsync<T> extends ValueListenable<T?>
       return Future.syncValue(v);
     }
 
-    if (_isDirty) {
-      _valueAsyncSingle = null;
-    }
-
     if (_valueAsyncSingle case var v?) {
       return v;
     }
@@ -265,6 +269,7 @@ final class AlScopeAsync<T> extends ValueListenable<T?>
     }
 
     _isError = false;
+    _isDirty = false;
     final local = _newKey();
 
     return _valueAsyncSingle = runScope<Future<T>>(builder)
@@ -278,7 +283,8 @@ final class AlScopeAsync<T> extends ValueListenable<T?>
       })
       ..catchError((e, s) {
         if (local == _key) {
-          _isError = true;
+          _setError();
+          _isDirty = true;
         }
       });
   }

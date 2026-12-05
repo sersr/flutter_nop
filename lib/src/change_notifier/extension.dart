@@ -108,13 +108,17 @@ extension AlScopeExt<T> on T Function() {
     return .val(this)..manager = manager;
   }
 }
+
 extension AlScopeAsyncExt<T> on Future<T> Function() {
   AlScopeAsync<T> get val {
     return .val(this);
   }
 
-  AlScopeAsync<T> mount(AlScopeManager manager) {
-    return .val(this)..manager = manager;
+  AlScopeAsync<T> mount(
+    AlScopeManager manager, {
+    Duration retryDuration = const Duration(seconds: 30),
+  }) {
+    return .val(this, retryDuration: retryDuration)..manager = manager;
   }
 }
 
