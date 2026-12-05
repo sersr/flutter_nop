@@ -112,8 +112,12 @@ final class AlScope<T> extends ValueListenable<T>
 
 final class AlScopeAsync<T> extends ValueListenable<T?>
     with ChangeNotifier, _ChangeMixin {
-  AlScopeAsync.val(this.builder);
+  AlScopeAsync.val(
+    this.builder, {
+    this.retryDuration = const Duration(seconds: 30),
+  });
 
+  final Duration retryDuration;
   AlScopeManager? _manager;
 
   set manager(AlScopeManager manager) {
@@ -130,29 +134,57 @@ final class AlScopeAsync<T> extends ValueListenable<T?>
     if (_closed) return;
     if (_isDirty) return;
     _isDirty = true;
+    _nextTimer?.cancel();
+    _nextTimer = null;
+    _isError = false;
 
     if (!hasListeners) {
       return;
     }
+    _scheduleTask();
+  }
 
+  var _isError = false;
+
+  Timer? _nextTimer;
+  void _scheduleTask() {
+    if (!_isDirty) return;
     if (_scheduled) return;
     _scheduled = true;
-    scheduleMicrotask(_scheduleTask);
+
+    if (_isError) {
+      if (_nextTimer case var t? when t.isActive) {
+        return;
+      }
+      _nextTimer?.cancel();
+      _nextTimer = Timer(retryDuration, _runTask);
+      return;
+    }
+
+    _nextTimer?.cancel();
+    scheduleMicrotask(_runTask);
   }
 
   var _scheduled = false;
-  void _scheduleTask() async {
+  void _runTask() async {
     _scheduled = false;
     if (!_isDirty) return;
 
     if (!enabled) return;
     final local = _newKey();
-    final value = await runScope<Future<T>>(builder);
-    if (local == _key) {
-      _value = value;
-      _isDirty = false;
+    _isError = false;
+    try {
+      final value = await runScope<Future<T>>(builder);
+      if (local == _key) {
+        _value = value;
+        _isDirty = false;
+      }
+      notifyListeners();
+    } catch (e) {
+      if (local == _key) {
+        _isError = true;
+      }
     }
-    notifyListeners();
   }
 
   final Future<T> Function() builder;
@@ -167,8 +199,7 @@ final class AlScopeAsync<T> extends ValueListenable<T?>
     }
 
     if (!_scheduled && _isDirty) {
-      _scheduled = true;
-      scheduleMicrotask(_scheduleTask);
+      _scheduleTask();
     }
 
     return _value;
@@ -195,7 +226,7 @@ final class AlScopeAsync<T> extends ValueListenable<T?>
     if (_valueAsyncSingle case var v?) {
       return v;
     }
-
+    _isError = false;
     final local = _newKey();
     return _valueAsyncSingle = runScope<Future<T>>(builder)
       ..then((v) {
@@ -203,6 +234,11 @@ final class AlScopeAsync<T> extends ValueListenable<T?>
         if (local == _key) {
           _value = v;
           _isDirty = false;
+        }
+      })
+      ..catchError((e, s) {
+        if (local == _key) {
+          _isError = true;
         }
       });
   }
