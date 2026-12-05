@@ -108,6 +108,15 @@ extension AlScopeExt<T> on T Function() {
     return .val(this)..manager = manager;
   }
 }
+extension AlScopeAsyncExt<T> on Future<T> Function() {
+  AlScopeAsync<T> get val {
+    return .val(this);
+  }
+
+  AlScopeAsync<T> mount(AlScopeManager manager) {
+    return .val(this)..manager = manager;
+  }
+}
 
 /// ignore
 extension AutoListenableAlExt<T extends Listenable> on T {

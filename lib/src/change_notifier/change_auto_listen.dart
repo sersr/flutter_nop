@@ -31,19 +31,6 @@ mixin _ChangeMixin {
     _listenables.clear();
   }
 
-  Function get builder;
-  T buildWith<T>(BuildContext context) {
-    switch (builder) {
-      case T Function(dynamic context) builder:
-        return runScope(() => builder(context));
-      case T Function(BuildContext context) builder:
-        return runScope(() => builder(context));
-    }
-
-    assert(builder is Widget Function());
-    return runScope<T>(builder as T Function());
-  }
-
   T runScope<T>(T Function() builder) {
     return runZoned(builder, zoneValues: {_ChangeMixin: this});
   }
@@ -98,7 +85,6 @@ final class AlScope<T> extends ValueListenable<T>
     notifyListeners();
   }
 
-  @override
   final T Function() builder;
 
   T? _value;
@@ -124,13 +110,121 @@ final class AlScope<T> extends ValueListenable<T>
   bool get enabled => !_closed && _manager?._disposed != true;
 }
 
+final class AlScopeAsync<T> extends ValueListenable<T?>
+    with ChangeNotifier, _ChangeMixin {
+  AlScopeAsync.val(this.builder);
+
+  AlScopeManager? _manager;
+
+  set manager(AlScopeManager manager) {
+    if (!enabled) return;
+    if (_manager == manager) return;
+    _manager?._unmountScope(this);
+    _manager = manager;
+    manager._mountScope(this);
+  }
+
+  var _isDirty = true;
+  @override
+  void markDirty() {
+    if (_closed) return;
+    if (_isDirty) return;
+    _isDirty = true;
+
+    if (!hasListeners) {
+      return;
+    }
+
+    if (_scheduled) return;
+    _scheduled = true;
+    scheduleMicrotask(_scheduleTask);
+  }
+
+  var _scheduled = false;
+  void _scheduleTask() async {
+    _scheduled = false;
+    if (!_isDirty) return;
+
+    if (!enabled) return;
+    final local = _newKey();
+    final value = await runScope<Future<T>>(builder);
+    if (local == _key) {
+      _value = value;
+      _isDirty = false;
+    }
+    notifyListeners();
+  }
+
+  final Future<T> Function() builder;
+
+  T? _value;
+
+  @override
+  T? get value {
+    autoListen();
+    if (_value case T v when !_isDirty) {
+      return v;
+    }
+
+    if (!_scheduled && _isDirty) {
+      _scheduled = true;
+      scheduleMicrotask(_scheduleTask);
+    }
+
+    return _value;
+  }
+
+  var _key = 0;
+
+  Object _newKey() {
+    _key += 1;
+    return _key;
+  }
+
+  Future<T>? _valueAsyncSingle;
+  Future<T> get valueAsync {
+    autoListen();
+    if (_value case T v when !_isDirty) {
+      return Future.syncValue(v);
+    }
+
+    if (_isDirty) {
+      _valueAsyncSingle = null;
+    }
+
+    if (_valueAsyncSingle case var v?) {
+      return v;
+    }
+
+    final local = _newKey();
+    return _valueAsyncSingle = runScope<Future<T>>(builder)
+      ..then((v) {
+        _valueAsyncSingle = null;
+        if (local == _key) {
+          _value = v;
+          _isDirty = false;
+        }
+      });
+  }
+
+  var _closed = false;
+  @override
+  void dispose() {
+    _closed = true;
+    super.dispose();
+  }
+
+  @override
+  bool get enabled => !_closed && _manager?._disposed != true;
+}
+
 mixin AlScopeManager {
-  final _scopes = <AlScope>[];
-  void _unmountScope(AlScope alScope) {
+  final _scopes = <ChangeNotifier>[];
+  void _unmountScope(ChangeNotifier alScope) {
     _scopes.remove(alScope);
   }
 
-  void _mountScope(AlScope alScope) {
+  void _mountScope(ChangeNotifier alScope) {
     if (_scopes.contains(alScope)) return;
     _scopes.add(alScope);
   }
@@ -202,8 +296,19 @@ class AlChangeScopeElement extends ComponentElement with _ChangeMixin {
   @override
   AlChangeScope get widget => (super.widget as AlChangeScope);
 
-  @override
   Function get builder => widget.builder;
+
+  T buildWith<T>(BuildContext context) {
+    switch (builder) {
+      case T Function(dynamic context) builder:
+        return runScope(() => builder(context));
+      case T Function(BuildContext context) builder:
+        return runScope(() => builder(context));
+    }
+
+    assert(builder is Widget Function());
+    return runScope<T>(builder as T Function());
+  }
 
   @override
   Widget build() {
@@ -230,4 +335,25 @@ class AlChangeScopeElement extends ComponentElement with _ChangeMixin {
 
   @override
   bool get enabled => mounted;
+}
+
+abstract class AlStatefulWidget extends StatefulWidget {
+  const new({super.key});
+
+  @override
+  AlStatefulElement createElement() => .new(this);
+}
+
+class AlStatefulElement extends StatefulElement with _ChangeMixin {
+  new(AlStatefulWidget super.widget);
+  @override
+  Widget build() => runScope(super.build);
+
+  @override
+  bool get enabled => mounted;
+
+  @override
+  void markDirty() {
+    markNeedsBuild();
+  }
 }
