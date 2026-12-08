@@ -71,17 +71,22 @@ extension CsExt on Widget Function() {
   Cs get cs {
     return .new(this);
   }
+
+  // Cs get csh {
+  //   return .new(this, useProvider: false);
+  // }
 }
 
-extension CsContextExt on Widget Function(BuildContext context) {
+extension CsContextExt on WidgetBuilder {
   Cs get cs {
     return .context(this);
   }
 }
 
-extension CsContextDyExt on Widget Function(dynamic context) {
+extension CsContextProviderExt
+    on Widget Function(BuildContext context, ProviderOwner owner) {
   Cs get cs {
-    return .dynamic(this);
+    return .provider(this);
   }
 }
 
@@ -100,25 +105,17 @@ extension CsContextDyExt on Widget Function(dynamic context) {
 /// }.val;
 ///```
 extension AlScopeExt<T> on T Function() {
-  AlScope<T> get val {
-    return .val(this);
-  }
-
   AlScope<T> mount(AlScopeManager manager) {
-    return .val(this)..manager = manager;
+    return .val(this, manager);
   }
 }
 
 extension AlScopeAsyncExt<T> on Future<T> Function() {
-  AlScopeAsync<T> get val {
-    return .val(this);
-  }
-
   AlScopeAsync<T> mount(
     AlScopeManager manager, {
     Duration retryDuration = const Duration(seconds: 30),
   }) {
-    return .val(this, retryDuration: retryDuration)..manager = manager;
+    return .val(this, manager, retryDuration: retryDuration);
   }
 }
 

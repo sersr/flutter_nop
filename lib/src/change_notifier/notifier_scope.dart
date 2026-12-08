@@ -1,14 +1,19 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:nop/nop.dart';
 
-typedef Cs = AlChangeScope;
-typedef Al = AlChangeScope;
+part 'provider.dart';
+part 'route_node.dart';
+
+typedef Cs = NotifyScope;
+typedef Ns = NotifyScope;
 
 typedef AV<T> = AutoValueNotifier<T>;
 
-mixin _ChangeMixin {
+mixin _NotifierMixin {
   final _listenables = <Listenable>{};
 
   bool get enabled;
@@ -31,12 +36,14 @@ mixin _ChangeMixin {
     _listenables.clear();
   }
 
+  ProviderOwner? get providerOwner => null;
+
   T runScope<T>(T Function() builder) {
-    return runZoned(builder, zoneValues: {_ChangeMixin: this});
+    return runZoned(builder, zoneValues: {_NotifierMixin: this});
   }
 
   static void startListen(Listenable listenable) {
-    final state = Zone.current[_ChangeMixin] as _ChangeMixin?;
+    final state = Zone.current[_NotifierMixin] as _NotifierMixin?;
     if (state != null) {
       state.addListenerItem(listenable);
     }
@@ -44,18 +51,20 @@ mixin _ChangeMixin {
 }
 
 final class AlScope<T> extends ValueListenable<T>
-    with ChangeNotifier, _ChangeMixin {
-  AlScope.val(this.builder);
-
-  AlScopeManager? _manager;
-
-  set manager(AlScopeManager manager) {
-    if (!enabled) return;
-    if (_manager == manager) return;
-    _manager?._unmountScope(this);
-    _manager = manager;
+    with ChangeNotifier, _NotifierMixin {
+  AlScope.val(this.builder, this.manager) {
     manager._mountScope(this);
   }
+
+  @override
+  ProviderOwner? get providerOwner {
+    if (manager case ProviderOwner owner) {
+      return owner;
+    }
+    return null;
+  }
+
+  final AlScopeManager manager;
 
   var _isDirty = true;
   @override
@@ -103,30 +112,35 @@ final class AlScope<T> extends ValueListenable<T>
   @override
   void dispose() {
     _closed = true;
+    manager._unmountScope(this);
     super.dispose();
   }
 
   @override
-  bool get enabled => !_closed && _manager?._disposed != true;
+  bool get enabled => !_closed && manager._disposed != true;
 }
 
 final class AlScopeAsync<T> extends ValueListenable<T?>
-    with ChangeNotifier, _ChangeMixin {
+    with ChangeNotifier, _NotifierMixin {
   AlScopeAsync.val(
-    this.builder, {
+    this.builder,
+    this.manager, {
     this.retryDuration = const Duration(seconds: 30),
-  }) : assert(retryDuration >= .zero);
-
-  final Duration retryDuration;
-  AlScopeManager? _manager;
-
-  set manager(AlScopeManager manager) {
-    if (!enabled) return;
-    if (_manager == manager) return;
-    _manager?._unmountScope(this);
-    _manager = manager;
+  }) : assert(retryDuration >= .zero) {
     manager._mountScope(this);
   }
+
+  final Duration retryDuration;
+
+  @override
+  ProviderOwner? get providerOwner {
+    if (manager case ProviderOwner owner) {
+      return owner;
+    }
+    return null;
+  }
+
+  final AlScopeManager manager;
 
   var _isDirty = true;
   @override
@@ -293,29 +307,36 @@ final class AlScopeAsync<T> extends ValueListenable<T?>
   @override
   void dispose() {
     _closed = true;
+    manager._unmountScope(this);
     super.dispose();
   }
 
   @override
-  bool get enabled => !_closed && _manager?._disposed != true;
+  bool get enabled => !_closed && manager._disposed != true;
 }
 
-mixin AlScopeManager {
+mixin class AlScopeManager {
+  static final global = AlScopeManager();
+  static final zero = AlScopeManager();
+
   final _scopes = <ChangeNotifier>[];
   void _unmountScope(ChangeNotifier alScope) {
     _scopes.remove(alScope);
   }
 
   void _mountScope(ChangeNotifier alScope) {
+    if (identical(this, zero)) return;
     if (_scopes.contains(alScope)) return;
     _scopes.add(alScope);
   }
 
   void closeScope() {
-    for (var scope in _scopes) {
+    final scopes = List.of(_scopes);
+    _scopes.clear();
+
+    for (var scope in scopes) {
       scope.dispose();
     }
-    _scopes.clear();
   }
 
   var _disposed = false;
@@ -355,41 +376,55 @@ extension type AutoValueListenable<T>(ValueListenable<T> target)
 
 extension AutoListenableExt on Listenable {
   void autoListen() {
-    _ChangeMixin.startListen(this);
+    _NotifierMixin.startListen(this);
   }
 }
 
-class AlChangeScope extends Widget {
-  const new(Widget Function() this.builder, {super.key});
-  const new context(
-    Widget Function(BuildContext context) this.builder, {
+typedef ProviderCallback = Widget Function(
+  BuildContext context,
+  ProviderOwner owner,
+);
+
+class NotifyScope extends Widget {
+  const new(Widget Function() this.builder, {super.key, this.debugLabel});
+  const new context(WidgetBuilder this.builder, {super.key, this.debugLabel});
+
+  const new provider(
+    ProviderCallback this.builder, {
     super.key,
+    this.debugLabel,
   });
-  const new dynamic(Widget Function(dynamic context) this.builder, {super.key});
   final Function builder;
+  final String? debugLabel;
 
   @override
   Element createElement() => AlChangeScopeElement(this);
 }
 
-class AlChangeScopeElement extends ComponentElement with _ChangeMixin {
-  new(AlChangeScope super.widget);
+class AlChangeScopeElement extends ComponentElement
+    with _NotifierMixin, _ElementMixin {
+  new(NotifyScope super.widget);
 
   @override
-  AlChangeScope get widget => (super.widget as AlChangeScope);
+  NotifyScope get widget => (super.widget as NotifyScope);
+
+  @override
+  bool get ownerEnabled => builder is ProviderCallback;
 
   Function get builder => widget.builder;
 
-  T buildWith<T>(BuildContext context) {
+  String? get debugLabel => widget.debugLabel;
+
+  Widget buildWith(BuildContext context) {
     switch (builder) {
-      case T Function(dynamic context) builder:
+      case WidgetBuilder builder:
         return runScope(() => builder(context));
-      case T Function(BuildContext context) builder:
-        return runScope(() => builder(context));
+      case ProviderCallback builder:
+        return runScope(() => builder(context, providerOwner));
     }
 
     assert(builder is Widget Function());
-    return runScope<T>(builder as T Function());
+    return runScope(builder as Widget Function());
   }
 
   @override
@@ -398,25 +433,43 @@ class AlChangeScopeElement extends ComponentElement with _ChangeMixin {
   }
 
   @override
-  void markDirty() {
-    markNeedsBuild();
-  }
-
-  @override
   void update(covariant Widget newWidget) {
-    clear();
     super.update(newWidget);
     rebuild(force: true);
   }
 
   @override
-  void unmount() {
-    clear();
-    super.unmount();
+  bool get enabled => mounted;
+}
+
+mixin _ElementMixin on Element, _NotifierMixin {
+  @override
+  late final ProviderOwner providerOwner = .new(markDirty);
+  bool get ownerEnabled => false;
+
+  @override
+  void markDirty() {
+    markNeedsBuild();
   }
 
   @override
-  bool get enabled => mounted;
+  void mount(Element? parent, Object? newSlot) {
+    super.mount(parent, newSlot);
+    if (ownerEnabled) providerOwner._init(this);
+  }
+
+  @override
+  void performRebuild() {
+    clear();
+    super.performRebuild();
+  }
+
+  @override
+  void unmount() {
+    if (ownerEnabled) providerOwner._close();
+    clear();
+    super.unmount();
+  }
 }
 
 abstract class AlStatefulWidget extends StatefulWidget {
@@ -426,16 +479,16 @@ abstract class AlStatefulWidget extends StatefulWidget {
   AlStatefulElement createElement() => .new(this);
 }
 
-class AlStatefulElement extends StatefulElement with _ChangeMixin {
+class AlStatefulElement extends StatefulElement
+    with _NotifierMixin, _ElementMixin {
   new(AlStatefulWidget super.widget);
+
+  @override
+  bool get ownerEnabled => true;
+
   @override
   Widget build() => runScope(super.build);
 
   @override
   bool get enabled => mounted;
-
-  @override
-  void markDirty() {
-    markNeedsBuild();
-  }
 }

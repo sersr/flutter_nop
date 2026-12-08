@@ -20,6 +20,11 @@ class RouteRestorable extends StatefulWidget {
     return scope?.state;
   }
 
+  static RouteRestorableState? find(BuildContext context) {
+    final scope = context.getInheritedWidgetOfExactType<_NRouterScope>();
+    return scope?.state;
+  }
+
   @override
   State<RouteRestorable> createState() => RouteRestorableState();
 }
@@ -192,9 +197,9 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
 
   late final _observer = _RouteQueueObverser(router);
 
+  late final navObservers = [_observer, ...router.observers];
   @override
   Widget build(BuildContext context) {
-    final navObservers = [_observer, ...router.observers];
     return RouteRestorable(
       restorationId: restorationId,
       delegate: this,

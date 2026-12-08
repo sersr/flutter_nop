@@ -24,13 +24,13 @@ class _RouteQueueObverser extends NavigatorObserver {
     if (previousRoute?.isCurrent == true) {
       _topRoute = previousRoute;
     }
-    router.didPop(route);
+    // router.didPop(route);
   }
 
-  @override
-  void didRemove(Route route, Route? previousRoute) {
-    router.didRemove(route);
-  }
+  // @override
+  // void didRemove(Route route, Route? previousRoute) {
+  //   router.didRemove(route);
+  // }
 }
 
 class _RouteQueueRestoration

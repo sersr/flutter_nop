@@ -1,66 +1,34 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'dependence_mixin.dart';
+import '../../change_notifier.dart';
 
 abstract mixin class DependenceManager<T extends RouteNode> {
-  void didPop(Route route) {
-    _pop(route);
-  }
+  final _caches = Map<Object, T>.identity();
 
-  void didRemove(Route route) {
-    _pop(route);
-  }
-
-  final _caches = <Object, T>{};
-
-  T? _currentDependence;
+  T? get _currentDependence => _caches.values.lastOrNull;
 
   void clear() {
     _caches.clear();
-    _currentDependence = null;
   }
 
-  void _pop(Route route) {
-    final dependence = _caches[route];
-    if (dependence == null) {
-      if (route is TransitionRoute) {
-        _caches[route] = createNode(route)..onPop();
-        route.completed.whenComplete(() {
-          final dependence = _caches.remove(route);
-          dependence?.completed();
-        });
-      }
-      return;
-    }
+  T createNode();
 
-    if (identical(_currentDependence, dependence)) {
-      _currentDependence = (dependence.child ?? dependence.parent) as T?;
-    }
-    dependence.onPop();
-  }
-
-  T createNode(Route route);
-
-  T? getRouteDependence(BuildContext? context) {
-    if (context == null) return _currentDependence;
-
+  T? getRouteDependence(BuildContext context) {
     final route = ModalRoute.of(context);
+
     if (route == null) return _currentDependence;
 
     final value = _caches[route];
     if (value != null) return value;
-    final currentRouteDep = createNode(route);
+    final currentRouteDep = createNode();
 
     _caches[route] = currentRouteDep;
 
     route.completed.whenComplete(() {
-      final dependence = _caches.remove(route);
-      dependence?.completed();
+      _caches.remove(route);
+      currentRouteDep.close();
     });
 
-    if (_currentDependence != null) {
-      _currentDependence!.insertChild(currentRouteDep);
-    }
-    return _currentDependence = currentRouteDep;
+    return currentRouteDep;
   }
 }

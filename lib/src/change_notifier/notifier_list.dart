@@ -2,7 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
-import 'change_auto_listen.dart';
+import 'notifier_scope.dart';
 
 import 'package:collection/collection.dart';
 

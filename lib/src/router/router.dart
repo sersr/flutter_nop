@@ -3,15 +3,13 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:nop/nop.dart';
 
+import '../../flutter_nop.dart';
 import '../dependence/dependence_observer.dart';
-import '../dependence/dependence_mixin.dart';
-import '../dependence/factory.dart';
-import '../dependence/nop_listener.dart';
 import 'web/history_state.dart';
 
 part 'delegate.dart';
@@ -42,7 +40,7 @@ part 'state.dart';
 /// ```
 
 class NRouter
-    with DependenceManager<NRouterDependence>, BuildFactoryMixin
+    with DependenceManager<RouteNode>
     implements RouterConfig<RouteQueue> {
   NRouter({
     required this.rootPage,
@@ -78,7 +76,7 @@ class NRouter
   }
 
   static NRouter? maybeOf(BuildContext context) {
-    final router = RouteRestorable.maybeOf(context);
+    final router = RouteRestorable.find(context);
     return router?.delegate.router;
   }
 
@@ -165,7 +163,7 @@ class NRouter
   }
 
   /// dependence ------------------------------------
-  late final _global = NRouterGlobalDependence(this);
+  late final _global = RouteNode();
 
   @override
   void clear() {
@@ -173,65 +171,31 @@ class NRouter
     _global.clear();
   }
 
-  NRouterGlobalDependence get globalDependence => _global;
+  RouteNode get globalDependence => _global;
 
-  T global<T>({Object? group, int? position = 0}) {
-    assert(() {
-      position = position == null ? null : position! + 1;
-      return true;
-    }());
-
-    return Node.defaultGetData(T, null, globalDependence, group, position);
+  T global<T>(InstanceCreator<T> creator, {Object? group}) {
+    return creator(_global.owner, group: group);
   }
 
-  T getType<T>({
-    BuildContext? context,
-    Object? group,
-    bool useEntryGroup = true,
-    int? position = 0,
-  }) {
-    assert(() {
-      position = position == null ? null : position! + 1;
-      return true;
-    }());
-    final dependence = getRouteDependence(context);
-
-    if (context != null && useEntryGroup) {
-      final entry = RouteQueueEntry.of(context);
-      group ??= entry?.getGroup(T);
-    }
-
-    return Node.defaultGetData(
-      getAlias(T),
-      dependence,
-      globalDependence,
-      group,
-      position,
-    );
-  }
-
-  T? find<T>({
-    BuildContext? context,
+  T getType<T>(
+    InstanceCreator<T> creator,
+    BuildContext context, {
     Object? group,
     bool useEntryGroup = true,
   }) {
     final dependence = getRouteDependence(context);
 
-    if (context != null && useEntryGroup) {
+    if (useEntryGroup && group == null) {
       final entry = RouteQueueEntry.of(context);
       group ??= entry?.getGroup(T);
     }
 
-    return Node.defaultFindData(
-      getAlias(T),
-      dependence,
-      globalDependence,
-      group,
-    );
+    if (dependence case var dep?) {
+      return creator(dep.owner, group: group);
+    }
+    return creator(_global.owner, group: group);
   }
 
   @override
-  NRouterDependence createNode(Route route) {
-    return NRouterDependence(this, route);
-  }
+  RouteNode createNode() => .new();
 }
