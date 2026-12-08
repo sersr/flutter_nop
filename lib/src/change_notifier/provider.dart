@@ -218,9 +218,6 @@ final class InstanceCreator<T> {
 
   final _caches = <Object?, InstanceCreatorSingle<T>>{};
 
-  @pragma("vm:prefer-inline")
-  T call(ProviderOwner owner, {Object? group}) => get(owner);
-
   T get(ProviderOwner owner, {Object? group}) {
     return _caches
         .putIfAbsent(group, () => .new(_create, group, _onRemove))
@@ -367,7 +364,7 @@ final class CircularType {
     if (!debugMode) return '';
     final sp = LineSplitter.split(trace.toString());
 
-    final currentPath = sp.elementAtOrNull(kDartIsWeb ? 3 : 2)?.split(_space);
+    final currentPath = sp.elementAtOrNull(kDartIsWeb ? 4 : 3)?.split(_space);
     if (currentPath case [String first, String second, ..., String last]) {
       if (kDartIsWeb) {
         final head = first.replaceFirst('packages/', 'package:');
@@ -478,11 +475,16 @@ class CircularDependencyError extends Error {
   String toString() {
     final buf = StringBuffer();
     final last = list.last;
-    for (var item in list) {
+    final it = list.iterator;
+    while (it.moveNext()) {
+      final item = it.current;
       if (item.current == last.current) {
-        buf.writeln('${item.current} * ${item.position}');
+        buf.write('${item.current} * ${item.position}');
       } else {
-        buf.writeln(item);
+        buf.write(item);
+      }
+      if (item != last) {
+        buf.writeln();
       }
     }
     return '''

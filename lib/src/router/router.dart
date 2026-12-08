@@ -174,7 +174,7 @@ class NRouter
   RouteNode get globalDependence => _global;
 
   T global<T>(InstanceCreator<T> creator, {Object? group}) {
-    return creator(_global.owner, group: group);
+    return creator.get(_global.owner, group: group);
   }
 
   T getType<T>(
@@ -191,9 +191,9 @@ class NRouter
     }
 
     if (dependence case var dep?) {
-      return creator(dep.owner, group: group);
+      return creator.get(dep.owner, group: group);
     }
-    return creator(_global.owner, group: group);
+    return creator.get(_global.owner, group: group);
   }
 
   @override
