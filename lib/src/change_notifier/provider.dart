@@ -367,6 +367,7 @@ final class _ProviderInstance<T, P>
 
   T? __instance;
   Object? _error;
+  StackTrace? _errorStackTrace;
 
   @override
   Duration afterDispose = .new(seconds: 5);
@@ -374,12 +375,7 @@ final class _ProviderInstance<T, P>
   @override
   T get value => instance;
 
-  T get instance {
-    if (_instanceRef case T v) {
-      return v;
-    }
-    return _instanceRef!;
-  }
+  T get instance => _instanceRef as T;
 
   @override
   T? get _instanceRef {
@@ -393,6 +389,7 @@ final class _ProviderInstance<T, P>
   }
 
   Object? get error => _error;
+  StackTrace? get errorStackTrace => _errorStackTrace;
   bool get hasError => _error != null;
 
   @override
@@ -421,47 +418,48 @@ final class _ProviderInstance<T, P>
 
     markRecreated();
     _childRef._detachProviders();
+    clear();
     try {
       _error = null;
+      _errorStackTrace = null;
       T? i;
       if (_inited) i = __instance;
       __instance = _createInstance();
 
       if (i case ProviderBase i) {
+        i.close();
         i.onDispose();
+      }
+      if (i case AlScopeManager m) {
+        m.disposeScope();
       }
 
       _init();
-    } catch (e) {
+    } catch (e, s) {
       _error = e;
+      _errorStackTrace = s;
       if (!_inited) rethrow;
     }
   }
 
   T _createInstance() {
-    final value = Zone.current[CircularType._key];
-    final currentData = CircularType(this, StackTrace.current);
+    final stack =
+        Zone.current[CircularType._key] as List<CircularType>? ??
+        <CircularType>[];
+    final current = CircularType(this, StackTrace.current);
 
-    if (value case List<CircularType> l) {
-      if (l.any((e) => identical(e.provider, currentData.provider))) {
-        throw CircularDependencyError([...l, currentData]);
-      }
-      l.add(currentData);
-      try {
-        return _creator._create(_childRef);
-      } finally {
-        if (l.isNotEmpty && identical(l.last, currentData)) l.removeLast();
-      }
+    if (stack.any((e) => identical(e.provider, this))) {
+      throw CircularDependencyError([...stack, current]);
     }
 
-    final list = [currentData];
+    stack.add(current);
     try {
       return runZoned(
         () => _creator._create(_childRef),
-        zoneValues: {CircularType._key: list},
+        zoneValues: {CircularType._key: stack, ...zoneValues},
       );
     } finally {
-      list.clear();
+      if (identical(stack.last, current)) stack.removeLast();
     }
   }
 
@@ -542,6 +540,7 @@ final class _ProviderInstance<T, P>
   void _dispose() {
     if (_closed) return;
     super._dispose();
+    clear();
     _childRef.dispose();
     _creator._onRemove(this);
   }

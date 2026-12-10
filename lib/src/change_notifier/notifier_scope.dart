@@ -44,9 +44,9 @@ mixin NotifierMixin {
 
   void addListenerItem(Listenable listenable) {
     if (!enabled) return;
-    if (_listenables.contains(listenable)) return;
-    _listenables.add(listenable);
-    listenable.addListener(markDirty);
+    if (_listenables.add(listenable)) {
+      listenable.addListener(markDirty);
+    }
   }
 
   void markDirty();
