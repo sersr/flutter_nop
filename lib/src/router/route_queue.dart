@@ -654,7 +654,7 @@ mixin _RouteQueueEntryMixin {
 
     final root = _queue;
     if (root == null) {
-      /// 立即取消
+      /// Cancel immediately.
       _complete();
       return;
     }

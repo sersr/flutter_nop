@@ -1,279 +1,441 @@
 part of 'notifier_scope.dart';
 
-class ProviderContainerManager extends ProviderOwner {
-  new() : super._(null);
-  static final global = ProviderContainerManager();
+/// Dependency bookkeeping shared by one provider instance.
+///
+/// Two kinds of dependents: strong ([Ref]s that own a lifetime, e.g. a
+/// [ProviderRef]) and weak (one-shot readers, kept as [WeakReference] so they
+/// cannot pin
+/// the provider). [markNeedsRecreate] walks the strong ones so they rebuild in
+/// turn; a change of the set itself is reported through `onDependentsChanged`.
+///
+/// `T get value` and `T get(Ref ref)` are the read API.
+mixin ProviderMixin<T> {
+  /// Refs that own a lifetime: they are kept alive and notified on recreate.
+  final _strongRefs = <Ref>{};
 
-  final _owners = <ProviderOwner>{};
-  void _addOwner(ProviderOwner owner) {
-    if (owner == this) return;
+  /// Refs that must not pin the provider, keyed by [Ref._cacheKey] and held
+  /// through a [WeakReference] so they can be collected. Entries are dropped by
+  /// [_weakRefFinalizer] once the ref dies.
+  final _weakRefs = <Object, WeakReference<Ref>>{};
 
-    _owners.add(owner);
-    owner._manager = this;
-  }
-
-  void _removeOwner(ProviderOwner owner) {
-    if (owner == this) return;
-
-    _owners.remove(owner);
-    if (owner._manager == this) {
-      owner._manager = null;
-    }
-  }
-
-  void refresh() {
-    _refresh();
-  }
-
-  @override
-  void _refresh() {
-    if (_refreshing) return;
-    _refreshing = true;
-    try {
-      final owners = List.of(_owners);
-
-      for (var owner in owners) {
-        owner._refresh();
-      }
-    } catch (_) {}
-    _refreshing = false;
-
-    super._refresh();
-  }
-
-  static ProviderContainerManager? _of(BuildContext context) {
-    return context
-        .getInheritedWidgetOfExactType<_ProviderContainerScope>()
-        ?.container;
-  }
-}
-
-class ProviderContainer extends StatefulWidget {
-  const new({super.key, required this.child});
-  final Widget child;
-  @override
-  State<ProviderContainer> createState() => _ProviderContainerState();
-}
-
-class _ProviderContainerState extends State<ProviderContainer> {
-  late final container = ProviderContainerManager();
-
-  @override
-  void initState() {
-    ProviderContainerManager.global._addOwner(container);
-    super.initState();
-  }
-
-  @override
-  void dispose() {
-    ProviderContainerManager.global._removeOwner(container);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return _ProviderContainerScope(container: container, child: widget.child);
-  }
-}
-
-class _ProviderContainerScope extends InheritedWidget {
-  const new({required super.child, required this.container});
-  final ProviderContainerManager container;
-  @override
-  bool updateShouldNotify(covariant _ProviderContainerScope oldWidget) {
-    return container != oldWidget.container;
-  }
-}
-
-class ProviderOwner {
-  new(void Function() this.onChanged);
-  new _(this.onChanged);
-  final _providers = <ProviderMixin>{};
-  final void Function()? onChanged;
-  ProviderContainerManager? _manager;
-
-  bool get hasProviders => _providers.isNotEmpty;
-
-  var _closed = false;
-
-  void _init(BuildContext context) {
-    (ProviderContainerManager._of(context) ?? ProviderContainerManager.global)
-        ._addOwner(this);
-  }
-
-  void _mount(ProviderMixin provider) {
-    if (_providers.add(provider)) {
-      provider._addOwnerProvider(this);
-    }
-  }
-
-  void _close() {
-    assert(!_closed);
-    if (_closed) return;
-    _closed = true;
-    final providers = List.of(_providers);
-    _providers.clear();
-    for (var item in providers) {
-      item._removeOwnerProvider(this);
-    }
-    _manager?._removeOwner(this);
-  }
-
-  void _clear() {
-    assert(!_closed);
-    if (_closed) return;
-
-    final providers = List.of(_providers);
-    _providers.clear();
-    for (var item in providers) {
-      item._removeOwnerProvider(this);
-    }
-    _manager?._removeOwner(this);
-  }
-
-  var _refreshing = false;
-
-  void _refresh() {
-    if (_refreshing) return;
-    if (_providers.isEmpty) return;
-    try {
-      _refreshing = true;
-      final providers = List.of(_providers);
-      for (var item in providers) {
-        item.refresh();
-      }
-    } catch (_) {}
-    _refreshing = false;
-    markDirty();
-  }
-
-  void markDirty() {
-    if (_closed || onChanged == null) return;
-    try {
-      onChanged?.call();
-    } catch (e, s) {
-      Log.e('$e\n$s');
-    }
-  }
-
-  // static ProviderOwner? get current {
-  //   final current = Zone.current[ProviderOwner];
-  //   if (current case ProviderOwner owner) {
-  //     return owner;
-  //   }
-  //   return null;
-  // }
-
-  // Map<Object, Object> get _zoneValue => {ProviderOwner: this};
-}
-
-mixin ProviderMixin {
-  final _owners = <ProviderOwner>{};
-
-  bool get hasOwner => _owners.isNotEmpty;
-
-  bool get isEmpty => _owners.isEmpty;
-
-  void _addOwnerProvider(ProviderOwner owner) {
-    if (_owners.add(owner)) {
-      _onAddNewOwner();
-    }
-  }
-
-  void _removeOwnerProvider(ProviderOwner owner) {
-    final removed = _owners.remove(owner);
-    if (isEmpty && removed) _onClear();
-  }
-
+  late final _weakRefFinalizer = Finalizer<Object>(removeWeakDependent);
   var _isDirty = false;
-  void _markNeedCreate() {
+
+  bool get hasDependents => _strongRefs.isNotEmpty || _weakRefs.isNotEmpty;
+
+  bool get hasNoDependents => _strongRefs.isEmpty && _weakRefs.isEmpty;
+
+  bool get isDirty => _isDirty;
+
+  T get value;
+  T get(Ref ref);
+
+  /// `true` only when this provider has no strong reference at all.
+  ///
+  /// It is `false` as soon as one dependent is registered as a strong
+  /// dependency; it is `true` when every dependent is a weak reference
+  /// (`Ref.weakRef` / `WeakRef` / a disposed or closed `Ref`), or when the weak
+  /// ones are already collected (`WeakReference.target` is `null`).
+  bool get isWeakRef {
+    if (_strongRefs.isNotEmpty) return false;
+    if (_weakRefs.isEmpty) return false;
+    return _weakRefs.values.every((e) => e.target?.isWeakRef != false);
+  }
+
+  void addDependent(Ref ref) {
+    assertWeakDependents();
+    if (ref.isWeakRef) {
+      if (_weakRefs.containsKey(ref._cacheKey)) {
+        return;
+      }
+      _weakRefs[ref._cacheKey] = .new(ref);
+      _weakRefFinalizer.attach(ref, ref._cacheKey, detach: ref._cacheKey);
+      onDependentsChanged();
+      return;
+    }
+
+    if (_strongRefs.add(ref)) {
+      onDependentsChanged();
+    }
+  }
+
+  void removeDependent(Ref ref) {
+    assertWeakDependents();
+    if (_strongRefs.remove(ref)) {
+      onDependentsChanged();
+    } else {
+      final v = _weakRefs.remove(ref._cacheKey);
+      if (v != null) {
+        _weakRefFinalizer.detach(ref._cacheKey);
+        onDependentsChanged();
+      }
+    }
+  }
+
+  void removeWeakDependent(Object key) {
+    assertWeakDependents();
+    final v = _weakRefs.remove(key);
+    if (v != null) {
+      onDependentsChanged();
+    }
+  }
+
+  @pragma('vm:prefer-inline')
+  void assertWeakDependents() {
+    assert(() {
+      if (_weakRefs.isEmpty) return true;
+      return _weakRefs.values.every(
+        (e) => e.target == null || e.target!.isWeakRef,
+      );
+    }());
+  }
+
+  void markNeedsRecreate() {
     if (_isDirty) return;
     _isDirty = true;
-    for (var item in _owners) {
+    assertWeakDependents();
+
+    final list = List.of(_strongRefs);
+    for (var item in list) {
       item.markDirty();
     }
+  }
+
+  void markRecreated() {
     _isDirty = false;
   }
 
-  void _onAddNewOwner() {}
-  void _onClear() {}
-  void refresh() {}
+  void onDependentsChanged() {}
+  void handleRefresh();
+  void refresh() => handleRefresh();
 }
 
-class _ProviderOwnerMain extends ProviderOwner {
-  new(super.onChanged);
+/// Instance lifecycle: creation flags, the disposal grace timer and the hooks
+/// forwarded to [ProviderBase].
+mixin _ProviderInstanceMixin<T, P> on ProviderMixin<T> {
+  var _inited = false;
+  var _closed = false;
+
+  T? get _instanceRef;
+  Duration get afterDispose;
+  P get params;
+
+  Timer? _timer;
+
+  void _init() {
+    assert(!_closed);
+    _stopTimer();
+    if (_instanceRef case ProviderBase i) {
+      i._instance = this;
+      i.onInit();
+    }
+    _inited = true;
+  }
+
+  void _startTimer() {
+    if (_closed) return;
+    if (_timer case var t? when t.isActive) return;
+    _timer?.cancel();
+    _timer = Timer(afterDispose, _dispose);
+    if (_instanceRef case ProviderBase i) {
+      i.onStartTimer();
+    }
+  }
+
+  void _stopTimer() {
+    if (_timer case var t? when t.isActive) {
+      if (_instanceRef case ProviderBase i) {
+        i.onStopTimer();
+      }
+    }
+    _timer?.cancel();
+    _timer = null;
+  }
+
   @override
-  void _close() {
-    Log.w('main owner can not close.');
+  void handleRefresh() {
+    if (_closed) return;
+    if (_instanceRef case ProviderBase i) {
+      i.onRefresh();
+    }
+  }
+
+  void _dispose() {
+    if (_closed) return;
+    _closed = true;
+
+    Log.w('$T:[$hashCode] $P:[$params] dispose');
+    if (_instanceRef case ProviderBase i) {
+      i.close();
+      i.onDispose();
+    }
+
+    if (_instanceRef case AlScopeManager a) {
+      a.disposeScope();
+    }
   }
 }
 
-final class InstanceCreator<T> {
-  new(this._create);
-  final T Function(ProviderOwner owner) _create;
+/// Base class for objects built by an [InstanceCreator].
+///
+/// It keeps the [ref] that created it and receives the lifecycle hooks.
+///
+/// ```dart
+/// final class SettingController extends ProviderBase {
+///   SettingController(super.ref);
+///   static final provider = InstanceCreator(SettingController.new);
+/// }
+/// ```
+abstract class ProviderBase with AlScopeManager, StrongNotifierMixin {
+  ProviderBase(this.ref);
 
-  T? value({Object? group}) {
-    return _caches[group]?.value;
-  }
+  _ProviderInstanceMixin? _instance;
 
-  final _caches = <Object?, InstanceCreatorSingle<T>>{};
+  final Ref ref;
 
-  T get(ProviderOwner owner, {Object? group}) {
-    return _caches
-        .putIfAbsent(group, () => .new(_create, group, _onRemove))
-        .get(owner);
-  }
+  bool get mounted => _instance != null && !_instance!._closed;
 
-  void _onRemove(InstanceCreatorSingle<T> single) {
-    _caches.remove(single.group);
+  bool get singleInstance => false;
+
+  void onInit() {}
+  void onReCreate() {}
+  void onStartTimer() {}
+  void onStopTimer() {}
+
+  void onRefresh() {}
+  void onDispose() {}
+}
+
+extension StrongValueNotifierExt<T extends StrongNotifierMixin, P>
+    on InstanceCreator<T, P> {
+  T ref({String? group, Object? key}) {
+    final Ref ref = WeakRef();
+    final v = get(ref, group: group, key: key);
+    v.addStrong(ref);
+    return v;
   }
 }
 
-final class InstanceCreatorSingle<T> with ProviderMixin {
-  new(this._create, this.group, this._onRemove);
+extension StrongValueNotifierParamsExt<
+  T extends StrongNotifierMixin,
+  P extends Object
+>
+    on InstanceCreatorParams<T, P> {
+  T ref(P params, {Ref? ref, String? group, Object? key}) {
+    final Ref weakRef = ref ?? .weakRef();
+    final v = get(weakRef, params, group: group, key: key);
+    if (weakRef.isWeakRef) v.addStrong(weakRef);
+    return v;
+  }
+}
+
+/// Cache of provider instances, keyed by `(group, key ?? params)`.
+///
+/// Creation runs inside a zone carrying the [CircularType] stack, which is how
+/// [_ProviderInstance] detects a provider that asks for itself. A failed creation
+/// is not cached, so the next access retries.
+class CreatorMixin<T, P> {
+  CreatorMixin(this._create);
+
+  final T Function(ProviderRefParams<P> ref) _create;
+  final _caches = <(Object? group, Object? params), _ProviderInstance<T, P>>{};
+
+  (Object?, Object?) genKey(Object? group, Object? params, Object? key) {
+    return (group, key ?? params);
+  }
+
+  T? value({Object? group, P? params, Object? key}) {
+    final instance = _caches[genKey(group, params, key)];
+    // Values are unavailable while the instance is being created or after a failed
+    // creation; return null instead of letting the late field throw
+    // LateInitializationError.
+    if (instance == null || !instance._inited) return null;
+    return instance.value;
+  }
+
+  void _onRemove(_ProviderInstance<T, P> single) {
+    final key = genKey(single.group, single.params, single.key);
+    // Only remove itself, so a delayed dispose can't delete a newer instance
+    // created later under the same group.
+    if (identical(_caches[key], single)) {
+      _caches.remove(key);
+    }
+  }
+
+  _ProviderInstance<T, P> _provider(Object? group, P params, Object? key) {
+    final gKey = genKey(group, params, key);
+
+    final v = _caches[gKey];
+    if (v != null) {
+      if (v._inited) return v;
+
+      // Cached but not fully created yet: the creation path re-entered and asked for it again.
+      if (Zone.current[CircularType._key] case List<CircularType> l
+          when l.any((e) => identical(e.provider, v))) {
+        throw CircularDependencyError([...l, .new(v, StackTrace.current)]);
+      }
+      throw ProviderNotReadyError(v, gKey);
+    }
+
+    final _ProviderInstance<T, P> instance = ._(this, group, params, key);
+    _caches[gKey] = instance;
+    try {
+      instance._create();
+    } catch (_) {
+      // Drop the half-built instance on failure so the next access retries instead of
+      // hitting it forever; the identical check keeps a newer instance from being removed.
+      if (identical(_caches[gKey], instance)) {
+        _caches.remove(gKey);
+      }
+      rethrow;
+    }
+    return instance;
+  }
+}
+
+/// Provider factory whose parameter is optional.
+///
+/// ```dart
+/// final counter = InstanceCreator<Counter, void>((ref) => Counter());
+/// counter.get(ref);  // create or reuse
+/// counter.refresh();   // re-run the hooks of the live instance
+/// ```
+///
+/// `params` takes part in the cache key only while `key` is null.
+final class InstanceCreator<T, P extends Object?> extends CreatorMixin<T, P> {
+  new(T Function(ProviderRef ref) super.create);
+
+  T get(Ref ref, {Object? group, Object? key}) {
+    return _provider(group, null as P, key).get(ref);
+  }
+
+  ProviderMixin<T> provider(Ref ref, {Object? group, Object? key}) {
+    return _provider(group, null as P, key).._mount(ref);
+  }
+
+  Object? getError(Ref ref, {Object? group, Object? key}) {
+    return _caches[genKey(group, null, key)]?.error;
+  }
+
+  void refresh({Object? group, Object? key}) {
+    return _provider(group, null as P, key).refresh();
+  }
+}
+
+/// Provider factory with a required parameter, used as the default cache key.
+///
+/// ```dart
+/// final user = InstanceCreatorParams<User, String>(User.new);
+/// user.get(ref, 'abc'); // cache key ('abc')
+/// user.refresh('abc');
+/// ```
+final class InstanceCreatorParams<T, P extends Object>
+    extends CreatorMixin<T, P> {
+  new(super.create);
+
+  T get(Ref ref, P params, {Object? group, Object? key}) {
+    return _provider(group, params, key).get(ref);
+  }
+
+  ProviderMixin<T> provider(Ref ref, P params, {Object? group, Object? key}) {
+    return _provider(group, params, key).._mount(ref);
+  }
+
+  Object? getError(Ref ref, P params, {Object? group, Object? key}) {
+    return _caches[genKey(group, params, key)]?.error;
+  }
+
+  void refresh(P params, {Object? group, Object? key}) {
+    return _provider(group, params, key).refresh();
+  }
+}
+
+final class _ProviderInstance<T, P>
+    with ProviderMixin<T>, _ProviderInstanceMixin<T, P>, NotifierMixin {
+  new _(this._creator, this.group, this.params, this.key);
+
+  final CreatorMixin<T, P> _creator;
   final Object? group;
-  final T Function(ProviderOwner owner) _create;
-  final void Function(InstanceCreatorSingle<T> single) _onRemove;
+  @override
+  final P params;
+  final Object? key;
 
-  late final ProviderOwner providerOwner = _ProviderOwnerMain(_markNeedCreate);
+  late final ProviderRefParams<P> _childRef = ._inner(
+    onChanged: markNeedsRecreate,
+    params: params,
+  );
+
+  T? __instance;
+  Object? _error;
 
   @override
-  void _markNeedCreate() {
-    refresh();
-    super._markNeedCreate();
-  }
-
   Duration afterDispose = .new(seconds: 5);
 
-  ProviderInstance<T>? _listenRef;
-  void _mount(ProviderOwner owner) {
-    if (owner != providerOwner) {
-      owner._mount(this);
+  @override
+  T get value => instance;
+
+  T get instance {
+    if (_instanceRef case T v) {
+      return v;
+    }
+    return _instanceRef!;
+  }
+
+  @override
+  T? get _instanceRef {
+    assert(_inited || isWeakRef || __instance is T);
+    if (_isDirty && !_closed) _create();
+
+    if (isWeakRef) {
+      return _reference?.target as T? ?? __instance;
+    }
+    return __instance;
+  }
+
+  Object? get error => _error;
+  bool get hasError => _error != null;
+
+  @override
+  T get(Ref ref) {
+    assert(!identical(ref, _childRef));
+    _mount(ref);
+    return instance;
+  }
+
+  void _mount(Ref ref) {
+    if (_closed) return;
+    if (!identical(ref, _childRef)) {
+      ref._dependOn(this);
     }
   }
 
-  T? get value {
-    return _listenRef?.instance;
-  }
-
-  T get(ProviderOwner owner) {
-    assert(owner != providerOwner);
-    _mount(owner);
-
-    var providerInstance = _listenRef;
-    var instance = providerInstance?.instance;
-    if (instance is T && providerInstance != null) {
-      return instance;
+  void _create() {
+    if (_inited) {
+      if (!_isDirty) return;
+      if (__instance case ProviderBase i when i.singleInstance) {
+        i.onReCreate();
+        markRecreated();
+        return;
+      }
     }
 
-    if (providerInstance == null) {
-      instance = _createInstance();
-      providerInstance = ._(this, instance, afterDispose);
+    markRecreated();
+    _childRef._detachProviders();
+    try {
+      _error = null;
+      T? i;
+      if (_inited) i = __instance;
+      __instance = _createInstance();
 
-      _listenRef = providerInstance;
+      if (i case ProviderBase i) {
+        i.onDispose();
+      }
+
+      _init();
+    } catch (e) {
+      _error = e;
+      if (!_inited) rethrow;
     }
-
-    return providerInstance.instance;
   }
 
   T _createInstance() {
@@ -286,16 +448,16 @@ final class InstanceCreatorSingle<T> with ProviderMixin {
       }
       l.add(currentData);
       try {
-        return _create(providerOwner);
+        return _creator._create(_childRef);
       } finally {
-        l.removeLast();
+        if (l.isNotEmpty && identical(l.last, currentData)) l.removeLast();
       }
     }
 
     final list = [currentData];
     try {
       return runZoned(
-        () => _create(providerOwner),
+        () => _creator._create(_childRef),
         zoneValues: {CircularType._key: list},
       );
     } finally {
@@ -303,35 +465,94 @@ final class InstanceCreatorSingle<T> with ProviderMixin {
     }
   }
 
-  @override
-  void _onAddNewOwner() {
-    _listenRef?.stopTimer();
+  WeakReference? _reference;
+  final _finalKey = Object();
+  late final _finalInstance = Finalizer(_onObjectDispose);
+
+  void _onObjectDispose(v) {
+    _dispose();
   }
 
-  @override
-  void _onClear() {
-    if (_listenRef case var ref?) {
-      ref.startTimer();
+  void _updateRef() {
+    _finalInstance.detach(_finalKey);
+    if (!isWeakRef) {
+      _timerRef?.cancel();
+      _timerRef = null;
+      final ref = _reference?.target;
+      if (ref case T? v) {
+        __instance ??= v;
+      }
+
+      _reference = null;
+      return;
+    }
+
+    _startRefTimer();
+  }
+
+  Timer? _timerRef;
+  void _startRefTimer() {
+    if (_closed) return;
+    if (_timerRef case var t? when t.isActive) return;
+
+    _timerRef?.cancel();
+    _timerRef = Timer(afterDispose, _checkRef);
+  }
+
+  void _checkRef() {
+    if (!isWeakRef) {
+      _finalInstance.detach(_finalKey);
+      return;
+    }
+
+    if (__instance case Object v) {
+      _reference = .new(v);
+      _finalInstance.attach(v, _finalKey, detach: _finalKey);
+      __instance = null;
     }
   }
 
   @override
-  void refresh() {
-    assert(_listenRef == null || hasOwner);
-    final current = _listenRef;
-    _listenRef = null;
-    current?.dispose(immedeted: true);
-    providerOwner._refresh();
-  }
-
-  void _remove(ProviderInstance<T> instance) {
-    final isCurrent = identical(_listenRef, instance);
-    if (isCurrent) {
-      providerOwner._clear();
-      _listenRef = null;
-      _onRemove(this);
+  void onDependentsChanged() {
+    _updateRef();
+    if (hasNoDependents) {
+      _startTimer();
+    } else {
+      _stopTimer();
     }
   }
+
+  /// Guards [handleRefresh] against `onRefresh` refreshing itself, which would
+  /// otherwise recurse through the ref -> instance -> hook chain.
+  var _refreshing = false;
+
+  @override
+  void handleRefresh() {
+    if (_refreshing) return;
+    _refreshing = true;
+    try {
+      _childRef._detachProviders();
+      super.handleRefresh();
+    } finally {
+      _refreshing = false;
+    }
+  }
+
+  @override
+  void _dispose() {
+    if (_closed) return;
+    super._dispose();
+    _childRef._close();
+    _creator._onRemove(this);
+  }
+
+  @override
+  void markDirty() {
+    markNeedsRecreate();
+  }
+
+  @override
+  bool get enabled => !_closed;
 
   @override
   String toString() {
@@ -339,13 +560,21 @@ final class InstanceCreatorSingle<T> with ProviderMixin {
   }
 }
 
+/// One frame of the creation stack: which provider, and where it was asked for.
 final class CircularType {
   new(this.provider, this._trace);
 
   static final _key = Object();
-  static final _space = RegExp(r' +');
 
-  final InstanceCreatorSingle provider;
+  /// Source location of a stack frame; handles VM's `package:x.dart:1:2`
+  /// and web's `packages/x.dart 1:2`.
+  static final _location = RegExp(
+    r'(package:[^\s():]+|packages/[^\s():]+|file:///[^\s():]+|[^\s():]+\.dart)',
+  );
+  static final _lineCol = RegExp(r'^[:\s]+(\d+):(\d+)');
+  static const _packagesPrefix = 'packages/';
+
+  final Object provider;
 
   final StackTrace _trace;
 
@@ -359,114 +588,38 @@ final class CircularType {
     return '$current $position';
   }
 
-  /// 帧顺序：0 = _createInstance，1 = get，2 = 调用 get 的位置。
+  /// Walk down the stack, skipping frames from this package (flutter_nop),
+  /// and return the first real external caller.
   static String _parsePosition(StackTrace trace) {
     if (!debugMode) return '';
-    final sp = LineSplitter.split(trace.toString());
 
-    final currentPath = sp.elementAtOrNull(kDartIsWeb ? 4 : 3)?.split(_space);
-    if (currentPath case [String first, String second, ..., String last]) {
-      if (kDartIsWeb) {
-        final head = first.replaceFirst('packages/', 'package:');
-        return '($head:$second)';
+    for (final frame in LineSplitter.split(trace.toString())) {
+      if (frame.contains('(dart:')) continue;
+      final match = _location.firstMatch(frame);
+      if (match == null) continue; // e.g. <asynchronous suspension>
+
+      var path = match.group(1)!;
+      if (path.startsWith(_packagesPrefix)) {
+        path = 'package:${path.substring(_packagesPrefix.length)}';
       }
-      return last;
+      if (path.contains('package:flutter_nop/') ||
+          path.contains('flutter_nop/lib/')) {
+        continue;
+      }
+
+      final lineCol = _lineCol.firstMatch(frame.substring(match.end));
+      return lineCol == null
+          ? '($path)'
+          : '($path:${lineCol.group(1)}:${lineCol.group(2)})';
     }
     return '';
   }
 }
 
-final class ProviderInstance<T> {
-  new _(this.provider, this.instance, this.afterDispose) {
-    if (instance case ProviderBase i) {
-      i._instance = this;
-      i.onInit();
-    }
-  }
-
-  final InstanceCreatorSingle<T> provider;
-  final T instance;
-  final Duration afterDispose;
-
-  Timer? _timer;
-  void startTimer() {
-    if (_closed) return;
-    if (_timer case var t? when t.isActive) return;
-    if (instance case ProviderBase i) {
-      i.onStartTimer();
-    }
-    _timer?.cancel();
-    _timer = Timer(afterDispose, dispose);
-  }
-
-  var _closed = false;
-
-  void dispose({bool immedeted = false}) {
-    if (_closed) return;
-    _closed = true;
-    provider._remove(this);
-
-    Log.w('$runtimeType:$hashCode dispose');
-
-    if (instance case ProviderBase i) {
-      i.onRefresh();
-      i.onDispose();
-    }
-
-    if (instance case AlScopeManager a) {
-      a.disposeScope();
-    }
-  }
-
-  void stopTimer() {
-    if (_timer case var t? when t.isActive) {
-      if (instance case ProviderBase i) {
-        i.onStopTimer();
-      }
-    }
-    _timer?.cancel();
-    _timer = null;
-  }
-}
-
-abstract class ProviderBase with AlScopeManager {
-  ProviderBase(this.owner);
-  ProviderInstance? _instance;
-
-  final ProviderOwner owner;
-
-  bool get mounted => _instance != null && !_instance!._closed;
-
-  void onInit() {}
-  void onStartTimer() {}
-  void onStopTimer() {}
-
-  void onRefresh() {}
-  void onDispose() {}
-
-  // void onRoutePush(Route route) {}
-  // void onRoutePop(Route route) {}
-}
-
-mixin ProviderStateMixin<T extends StatefulWidget> on State<T> {
-  late final owner = ProviderOwner(_onChanged);
-  void _onChanged() {
-    setState(() {});
-  }
-
-  @override
-  void initState() {
-    owner._init(context);
-    super.initState();
-  }
-
-  @override
-  void dispose() {
-    owner._close();
-    super.dispose();
-  }
-}
-
+/// Thrown when a provider ends up asking for itself while it is being created.
+///
+/// [list] is the creation stack in order; the last entry is the provider that
+/// was requested again.
 class CircularDependencyError extends Error {
   new(this.list);
   final List<CircularType> list;
@@ -479,10 +632,10 @@ class CircularDependencyError extends Error {
     while (it.moveNext()) {
       final item = it.current;
       if (item.current == last.current) {
-        buf.write('${item.current} * ${item.position}');
-      } else {
-        buf.write(item);
+        buf.write('* ');
       }
+
+      buf.write(item);
       if (item != last) {
         buf.writeln();
       }
@@ -491,5 +644,51 @@ class CircularDependencyError extends Error {
 CircularDependencyError:
 $buf
 ''';
+  }
+}
+
+/// Thrown when a provider is accessed again before its creation has finished
+/// (outside of a circular dependency).
+class ProviderNotReadyError extends Error {
+  new(this.instance, this.group);
+
+  /// The instance that has not finished creating.
+  final Object instance;
+
+  /// The group the instance belongs to.
+  final Object? group;
+
+  @override
+  String toString() {
+    return '''
+ProviderNotReadyError: provider is still being created and cannot be accessed again.
+provider: $instance
+group: ${group ?? 'null'}
+Likely causes:
+ - create obtains itself, directly or indirectly;
+ - create is asynchronous and the provider is accessed before it completes.
+''';
+  }
+}
+
+/// Gives a [State] a [ProviderRef] that rebuilds it when a provider changes.
+///
+/// Read providers through `ref` in `build`; it is closed with the state.
+mixin ProviderStateMixin<T extends StatefulWidget> on State<T> {
+  late final ref = ProviderRef._inner(onChanged: _onChanged);
+  void _onChanged() {
+    setState(() {});
+  }
+
+  @override
+  void initState() {
+    ref._resolveManager(context);
+    super.initState();
+  }
+
+  @override
+  void dispose() {
+    ref._close();
+    super.dispose();
   }
 }

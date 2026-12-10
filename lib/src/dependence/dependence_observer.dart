@@ -8,11 +8,14 @@ abstract mixin class DependenceManager<T extends RouteNode> {
   T? get _currentDependence => _caches.values.lastOrNull;
 
   void clear() {
+    final caches = List.of(_caches.values);
     _caches.clear();
+    for (var cache in caches) {
+      cache.close();
+    }
   }
 
   T createNode();
-
   T? getRouteDependence(BuildContext context) {
     final route = ModalRoute.of(context);
 

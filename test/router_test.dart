@@ -41,7 +41,7 @@ void main() {
                 path: '/hello/:user',
                 pageBuilder: builder,
                 pages: [
-                  // 支持空路径名称
+                  // empty path names are supported
                   NPage(pageBuilder: builder, pages: [nPage]),
                 ],
               ),

@@ -338,10 +338,10 @@ class NPage {
     return false;
   }
 
-  /// 完整匹配 `^$`
+  /// Matches the whole path (anchored with `^` and `$`).
   late final RegExp _pathFullExp;
 
-  /// 从头开始匹配，不保证结尾
+  /// Matches from the start only; the end is not anchored.
   late final RegExp _pathStartExp;
 
   final _params = <String>[];
@@ -379,7 +379,7 @@ class NPage {
     return '$fullPath+$id';
   }
 
-  /// 供外部使用
+  /// Cached for external use.
   List<String>? _cache;
   List<String> get params => _cache ??= _params.toList(growable: false);
 
@@ -483,7 +483,7 @@ class NPage {
       return current;
     }
 
-    /// 全部匹配
+    /// Full match.
     var m = current._pathFullExp.firstMatch(location);
     if (m == null && hasKeys) {
       if (pathEq) {
@@ -511,9 +511,9 @@ class NPage {
       return current;
     }
 
-    // 如果是路径相对的，不需要匹配结尾
+    // Relative paths don't need to match the end.
     //
-    // note: 绝对路径是无序的，无法通过此法优化
+    // note: absolute paths are unordered, so this optimization doesn't apply to them.
     if (relative && !current._pathStartExp.hasMatch(location)) {
       return null;
     }

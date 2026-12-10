@@ -34,7 +34,7 @@ fix `top_level_cycle`
 
 ## 2.0.0+1
 
-* `NopRoute`.onMatch：如果匹配不到返回 `null`
+* `NopRoute`.onMatch: returns `null` when nothing matches
 
 ## 2.0.0
 

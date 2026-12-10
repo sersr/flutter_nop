@@ -62,7 +62,7 @@ class NRouter
   final bool updateLocation;
   final List<NavigatorObserver> observers;
 
-  /// 根据给出路径判断是否有效
+  /// Checks whether the given location is valid.
   bool isValid(String location) {
     return routerDelegate.isValid(location);
   }
@@ -75,7 +75,7 @@ class NRouter
     return maybeOf(context)!;
   }
 
-  static NRouter? maybeOf(BuildContext context) {
+  static NRouter? maybeOf(BuildContext? context) {
     final router = RouteRestorable.find(context);
     return router?.delegate.router;
   }
@@ -109,7 +109,7 @@ class NRouter
 
   bool canPop() => routerDelegate.canPop();
 
-  /// 在 [MaterialApp].builder 中使用
+  /// Used inside [MaterialApp].builder.
   Widget build(BuildContext context) {
     return routerDelegate.build(context);
   }
@@ -171,15 +171,26 @@ class NRouter
     _global.clear();
   }
 
-  RouteNode get globalDependence => _global;
+  ProviderContainerManager get globalDependence => _global.ref;
 
-  T global<T>(InstanceCreator<T> creator, {Object? group}) {
-    return creator.get(_global.owner, group: group);
+  T global<T, P>(InstanceCreator<T, P> creator, {Object? group, Object? key}) {
+    return creator.get(_global.ref, group: group, key: key);
   }
 
-  T getType<T>(
-    InstanceCreator<T> creator,
+  T globalParams<T, P extends Object>(
+    InstanceCreatorParams<T, P> creator,
+    P params, {
+    Object? group,
+    Object? key,
+  }) {
+    return creator.get(_global.ref, group: group, params, key: key);
+  }
+
+  T get<T, P extends Object?>(
+    InstanceCreator<T, P> creator,
     BuildContext context, {
+    Object? key,
+
     Object? group,
     bool useEntryGroup = true,
   }) {
@@ -191,11 +202,73 @@ class NRouter
     }
 
     if (dependence case var dep?) {
-      return creator.get(dep.owner, group: group);
+      return creator.get(dep.ref, group: group, key: key);
     }
-    return creator.get(_global.owner, group: group);
+    return creator.get(_global.ref, group: group, key: key);
+  }
+
+  T getParams<T, P extends Object>(
+    InstanceCreatorParams<T, P> creator,
+    P params,
+    BuildContext context, {
+    Object? key,
+    Object? group,
+    bool useEntryGroup = true,
+  }) {
+    final dependence = getRouteDependence(context);
+
+    if (useEntryGroup && group == null) {
+      final entry = RouteQueueEntry.of(context);
+      group ??= entry?.getGroup(T);
+    }
+
+    if (dependence case var dep?) {
+      return creator.get(dep.ref, params, group: group, key: key);
+    }
+    return creator.get(_global.ref, params, group: group, key: key);
+  }
+
+  ProviderMixin<T> provider<T, P>(
+    InstanceCreator<T, P> creator,
+    BuildContext context, {
+    Object? key,
+    Object? group,
+    bool useEntryGroup = true,
+  }) {
+    final dependence = getRouteDependence(context);
+
+    if (useEntryGroup && group == null) {
+      final entry = RouteQueueEntry.of(context);
+      group ??= entry?.getGroup(T);
+    }
+
+    if (dependence case var dep?) {
+      return creator.provider(dep.ref, group: group, key: key);
+    }
+    return creator.provider(_global.ref, group: group, key: key);
+  }
+
+  ProviderMixin<T> providerParams<T, P extends Object>(
+    InstanceCreatorParams<T, P> creator,
+    P params,
+    BuildContext context, {
+    Object? group,
+    Object? key,
+    bool useEntryGroup = true,
+  }) {
+    final dependence = getRouteDependence(context);
+
+    if (useEntryGroup && group == null) {
+      final entry = RouteQueueEntry.of(context);
+      group ??= entry?.getGroup(T);
+    }
+
+    if (dependence case var dep?) {
+      return creator.provider(dep.ref, group: group, params, key: key);
+    }
+    return creator.provider(_global.ref, group: group, params, key: key);
   }
 
   @override
-  RouteNode createNode() => .new();
+  RouteNode createNode() => .new()..init(_global.ref);
 }

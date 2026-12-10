@@ -20,8 +20,8 @@ class RouteRestorable extends StatefulWidget {
     return scope?.state;
   }
 
-  static RouteRestorableState? find(BuildContext context) {
-    final scope = context.getInheritedWidgetOfExactType<_NRouterScope>();
+  static RouteRestorableState? find(BuildContext? context) {
+    final scope = context?.getInheritedWidgetOfExactType<_NRouterScope>();
     return scope?.state;
   }
 
@@ -73,11 +73,12 @@ class RouteRestorableState extends State<RouteRestorable>
     return delegate.maybePop();
   }
 
-  /// 浏览器的地址栏和本地的地址可能不相等;
-  /// 本地地址没有使用 [Uri] 编码，即使使用也可能出问题，
-  /// 如：' '有两种形式 '+'和'%2B'，所以[RouteInformation.uri]不会被使用
+  /// The browser address bar and the local address may differ;
+  /// the local address is not encoded with [Uri], and encoding it could still
+  /// cause problems (e.g. a space has two forms '+' and '%2B'), so
+  /// [RouteInformation.uri] is not used.
   ///
-  /// 从[RouteInformation.state]获取`stateEntry`
+  /// `stateEntry` is read from [RouteInformation.state].
   @override
   Future<bool> didPushRouteInformation(RouteInformation routeInformation) {
     if (!delegate.updateLocation) return SynchronousFuture(false);

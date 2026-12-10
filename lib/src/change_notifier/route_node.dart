@@ -1,13 +1,21 @@
 part of 'notifier_scope.dart';
 
 mixin class RouteNode {
-  final owner = ProviderOwner(() {});
+  final ref = ProviderContainerManager();
+
+  /// Registers the route's container to [manager] so a refresh of the parent
+  /// reaches this route, and [close] can unregister it again.
+  void init(ProviderContainerManager manager) {
+    ref.attachManager(manager);
+  }
 
   void close() {
-    owner._close();
+    if (ref._disposed) return;
+    ref._close();
   }
 
   void clear() {
-    owner._clear();
+    if (ref._disposed) return;
+    ref._detachProviders();
   }
 }
