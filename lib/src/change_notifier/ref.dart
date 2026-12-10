@@ -125,6 +125,21 @@ final class WeakRef extends Ref {
   /// so no provider ever asks it to rebuild.
   @override
   void markDirty() {}
+
+  static T run<T>(T Function(Ref ref) task) {
+    final ref = WeakRef();
+    var isFuture = false;
+    try {
+      final res = task(ref);
+      if (res is Future) {
+        isFuture = true;
+        res.whenComplete(ref.dispose);
+      }
+      return res;
+    } finally {
+      if (!isFuture) ref.dispose();
+    }
+  }
 }
 
 /// A [Ref] that has a lifetime: it holds what it reads and reacts to changes.
