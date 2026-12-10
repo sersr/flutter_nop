@@ -168,10 +168,7 @@ mixin _ProviderInstanceMixin<T, P> on ProviderMixin<T> {
     if (_instanceRef case ProviderBase i) {
       i.close();
       i.onDispose();
-    }
-
-    if (_instanceRef case AlScopeManager a) {
-      a.disposeScope();
+      i.disposeScope();
     }
   }
 }
@@ -429,9 +426,7 @@ final class _ProviderInstance<T, P>
       if (i case ProviderBase i) {
         i.close();
         i.onDispose();
-      }
-      if (i case AlScopeManager m) {
-        m.disposeScope();
+        i.disposeScope();
       }
 
       _init();

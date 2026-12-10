@@ -20,11 +20,16 @@ Everything described here lives in `lib/src/change_notifier/`.
 
 ## 1. The zone trick
 
-`NotifyScope` runs its builder inside `runZoned(..., zoneValues: {NotifierMixin: element})`.
+`NotifyScope` runs its builder inside `runZoned(..., zoneValues: {NotifierMixin: WeakReference(element)})`.
 Reading a notifier inside that builder calls `autoListen()` → `NotifierMixin.startListen`,
 which registers `markDirty` as a listener on the notifier. When the notifier
 changes, `markDirty` → `markNeedsBuild()` → the scope rebuilds, and
 `performRebuild` clears the old listeners before the next build.
+
+The zone value is a `WeakReference` on purpose: a zone outlives its builder as
+long as any future, timer or subscription created in it is still pending, and a
+strong value would keep that element (or provider instance) alive until the
+async work ends.
 
 That is why a notifier must be **read through `.value`** (or `.al` / `.aList` /
 `.aMap`, which call `autoListen()` too). Reading `target.value` directly bypasses

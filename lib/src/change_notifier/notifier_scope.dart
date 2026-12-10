@@ -40,6 +40,12 @@ typedef AV<T> = AutoValueNotifier<T>;
 mixin NotifierMixin {
   final _listenables = <Listenable>{};
 
+  /// Held by every zone this mixin builds, instead of the mixin itself: a zone
+  /// outlives its builder whenever a future, timer or subscription created in
+  /// it survives, and a strong zone value would keep the whole owner (provider
+  /// instance, element) alive until that async work ends.
+  late final WeakReference<NotifierMixin> _selfRef = WeakReference(this);
+
   bool get enabled;
 
   void addListenerItem(Listenable listenable) {
@@ -61,16 +67,21 @@ mixin NotifierMixin {
   }
 
   T runScope<T>(T Function() builder) {
-    return runZoned(builder, zoneValues: {NotifierMixin: this});
+    return runZoned(builder, zoneValues: {NotifierMixin: _selfRef});
   }
 
-  Map<Object, Object> get zoneValues => {NotifierMixin: this};
+  Map<Object, Object> get zoneValues => {NotifierMixin: _selfRef};
 
   static void startListen(Listenable listenable) {
-    final state = Zone.current[NotifierMixin] as NotifierMixin?;
-    if (state != null) {
-      state.addListenerItem(listenable);
-    }
+    if (_owner case var owner?) owner.addListenerItem(listenable);
+  }
+
+  static NotifierMixin? get _owner {
+    return switch (Zone.current[NotifierMixin]) {
+      WeakReference<NotifierMixin>(:final target) => target,
+      final NotifierMixin v => v,
+      _ => null,
+    };
   }
 }
 
