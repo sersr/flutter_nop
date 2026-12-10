@@ -112,9 +112,9 @@ final class ProfileScriptController extends ProviderBase {
 }
 ```
 
-Two shared managers exist: `AlScopeManager.global` for app-wide scopes, and
-`AlScopeManager.zero` for a scope that must not be owned by anything (mounting
-on it registers nothing, so nothing disposes the scope but you).
+One shared manager exists: `AlScopeManager.global`, for app-wide scopes. A scope
+built with a `null` manager registers with nothing, so nothing disposes it but
+you.
 
 `AlScope` is itself a `ValueListenable`, so it can be read in another scope.
 Batching: `markDirty` only schedules a microtask, so several source changes in

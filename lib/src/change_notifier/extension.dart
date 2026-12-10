@@ -148,6 +148,10 @@ extension CsContextProviderExt
 /// same line is just `.mount(this)`. Every scope mounted on an object goes away
 /// with `disposeScope()`.
 extension AlScopeExt<T> on T Function() {
+  AlScope<T> get val {
+    return .val(this, null);
+  }
+
   AlScope<T> mount(AlScopeManager manager) {
     return .val(this, manager);
   }
@@ -158,6 +162,10 @@ extension AlScopeExt<T> on T Function() {
 /// Owned the same way as [AlScopeExt]: `with AlScopeManager` on the class, then
 /// `.mount(this)`.
 extension AlScopeAsyncExt<T> on Future<T> Function() {
+  AlScopeAsync<T> get val {
+    return .val(this, null);
+  }
+
   AlScopeAsync<T> mount(
     AlScopeManager manager, {
     Duration retryDuration = const Duration(seconds: 30),

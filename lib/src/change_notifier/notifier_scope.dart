@@ -81,13 +81,8 @@ mixin NotifierMixin {
 /// the cache is stale. It is owned by the [AlScopeManager] it was mounted on
 /// (`.mount(this)` on a class that mixes it in), which disposes it together
 /// with that object.
-final class AlScope<T> extends ValueListenable<T>
-    with ChangeNotifier, NotifierMixin {
-  AlScope.val(this.builder, this.manager) {
-    manager._mountScope(this);
-  }
-
-  final AlScopeManager manager;
+final class AlScope<T> extends AlScopeMixin implements ValueListenable<T> {
+  AlScope.val(this.builder, super.manager);
 
   var _isDirty = true;
   @override
@@ -130,18 +125,40 @@ final class AlScope<T> extends ValueListenable<T>
     _isDirty = false;
     return _value = runScope<T>(builder);
   }
+}
+
+abstract class AlScopeMixin with ChangeNotifier, NotifierMixin {
+  new(AlScopeManager? manager) {
+    manager?._mountScope(this);
+    if (manager != null) {
+      _manager = .new(manager);
+      if (!identical(manager, AlScopeManager.global)) {
+        _finalizer.attach(manager, this, detach: this);
+      }
+    }
+  }
+
+  WeakReference<AlScopeManager>? _manager;
+
+  late final _finalizer = Finalizer(_onRemove);
+  void _onRemove(v) {
+    dispose();
+  }
 
   var _closed = false;
+  bool get closed => _closed;
   @override
   void dispose() {
+    if (_closed) return;
     _closed = true;
     clear();
-    manager._unmountScope(this);
+    _finalizer.detach(this);
+    _manager?.target?._unmountScope(this);
     super.dispose();
   }
 
   @override
-  bool get enabled => !_closed && manager._disposed != true;
+  bool get enabled => !_closed && _manager?.target?._disposed != true;
 }
 
 /// Async counterpart of [AlScope].
@@ -149,19 +166,15 @@ final class AlScope<T> extends ValueListenable<T>
 /// [value] is the last successful result, [valueAsync] a future that resolves
 /// it. Failures are retried after [retryDuration] and reported through the
 /// future returned by [valueAsync].
-final class AlScopeAsync<T> extends ValueListenable<T?>
-    with ChangeNotifier, NotifierMixin {
+final class AlScopeAsync<T> extends AlScopeMixin
+    implements ValueListenable<T?> {
   AlScopeAsync.val(
     this.builder,
-    this.manager, {
+    super.manager, {
     this.retryDuration = const Duration(seconds: 30),
-  }) : assert(retryDuration >= .zero) {
-    manager._mountScope(this);
-  }
+  }) : assert(retryDuration >= .zero);
 
   final Duration retryDuration;
-
-  final AlScopeManager manager;
 
   var _isDirty = true;
   @override
@@ -323,18 +336,6 @@ final class AlScopeAsync<T> extends ValueListenable<T?>
         }
       });
   }
-
-  var _closed = false;
-  @override
-  void dispose() {
-    _closed = true;
-    clear();
-    manager._unmountScope(this);
-    super.dispose();
-  }
-
-  @override
-  bool get enabled => !_closed && manager._disposed != true;
 }
 
 /// Owner of every [AlScope] / [AlScopeAsync] mounted to it.
@@ -356,20 +357,19 @@ final class AlScopeAsync<T> extends ValueListenable<T?>
 /// ```
 ///
 /// [ProviderBase] already mixes it in, so `.mount(this)` inside a provider needs
-/// no extra declaration. [global] holds app-wide scopes; [zero] is the detached
-/// manager, which registers nothing, so a scope mounted on it is only disposed
-/// manually.
+/// no extra declaration. [global] holds app-wide scopes; a scope built with a
+/// `null` manager registers with nothing, so nothing disposes it but you.
 mixin class AlScopeManager {
   static final global = AlScopeManager();
-  static final zero = AlScopeManager();
 
-  final _scopes = <ChangeNotifier>[];
-  void _unmountScope(ChangeNotifier alScope) {
+  final _scopes = <AlScopeMixin>[];
+  void _unmountScope(AlScopeMixin alScope) {
     _scopes.remove(alScope);
   }
 
-  void _mountScope(ChangeNotifier alScope) {
-    if (identical(this, zero)) return;
+  void _mountScope(AlScopeMixin alScope) {
+    assert(!_disposed, 'AlScopeManager is disposed: no scope can be mounted.');
+    if (_disposed) return;
     if (_scopes.contains(alScope)) return;
     _scopes.add(alScope);
   }
