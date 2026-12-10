@@ -149,22 +149,13 @@ final class WeakRef extends Ref {
 /// provider calls [markDirty]; on a close or a recreate this ref calls
 /// `removeDependent` so the provider learns it is no longer read.
 ///
-/// It is strong from construction; it turns weak through [dispose], which is
-/// also what [_close] does — the owner path only adds a double-close assert.
+/// It is strong from construction; it turns weak through [dispose].
 final class StrongRef extends Ref {
   new({this.onChanged, super.debugLabel}) : super(alwaysWeakRef: false);
 
   /// Reported when one of `_providers` changes. `null` means nobody wants the
   /// notification and only the dirty flag is kept up to date.
   final void Function()? onChanged;
-
-  /// Owner-side close: the same end state as [dispose] — no edges left, weak
-  /// from now on — except that closing twice is a bug and asserts instead of
-  /// returning quietly.
-  void _close() {
-    assert(!_disposed, 'StrongRef closed twice');
-    dispose();
-  }
 
   /// Forwards a change to [onChanged]. Exceptions are logged instead of
   /// rethrown, so one broken listener cannot break the propagation loop.
@@ -208,11 +199,11 @@ final class ProviderRef extends StrongRef with ProviderContainerMixin {
     attachManager(manager);
   }
 
-  /// Leaves the manager first, then closes like [StrongRef._close].
+  /// Leaves the manager first, then disposes like [StrongRef.dispose].
   @override
-  void _close() {
+  void dispose() {
     detachManager();
-    super._close();
+    super.dispose();
   }
 }
 
@@ -255,7 +246,7 @@ final class ProviderContainerManager extends StrongRef
   bool get hasContainers => _containers.isNotEmpty;
 
   /// Everything registered to this manager. It only holds their identity: each
-  /// one leaves on its own, through [detachManager] or `_close`.
+  /// one leaves on its own, through [detachManager] or `dispose`.
   final _containers = <ProviderContainerMixin>{};
 
   void _addContainer(ProviderContainerMixin container) {
@@ -289,12 +280,14 @@ final class ProviderContainerManager extends StrongRef
   }
 
   /// A nested manager (a [ProviderContainer] subtree, a [RouteNode]) leaves its
-  /// parent first, then closes like [StrongRef._close].
+  /// parent first, then disposes like [StrongRef.dispose].
   @override
-  void _close() {
+  void dispose() {
     detachManager();
-    super._close();
+    super.dispose();
   }
+
+
 
   /// The manager exposed by the nearest enclosing [ProviderContainer].
   static ProviderContainerManager? _of(BuildContext? context) {

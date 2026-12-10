@@ -11,7 +11,7 @@ mixin class RouteNode {
 
   void close() {
     if (ref._disposed) return;
-    ref._close();
+    ref.dispose();
   }
 
   void clear() {

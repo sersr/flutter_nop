@@ -523,7 +523,7 @@ mixin _ElementMixin on Element, NotifierMixin {
 
   @override
   void unmount() {
-    if (ownerEnabled) providerRef._close();
+    if (ownerEnabled) providerRef.dispose();
     clear();
     super.unmount();
   }

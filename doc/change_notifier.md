@@ -254,8 +254,9 @@ Never hand a `StrongRef` you constructed yourself to a provider you don't own:
 nobody will close it, so the provider stays in `_strongRefs` and is never
 disposed. If you must let go of one, `StrongRef.dispose()` is the whole
 operation — it flips `isWeakRef` **and** calls `removeDependent` on everything it
-holds, so the provider can go back to a weak holder. Owners only add an assert
-on top: `_close()` is `dispose()` plus "closing twice is a bug".
+holds, so the provider can go back to a weak holder. Owners call exactly the
+same `dispose()` — there is no separate close path, and a second call is a
+no-op.
 
 ## 6. Refresh
 
@@ -279,8 +280,8 @@ router's `globalDependence` → global.
 
 Registration itself is `ProviderContainerMixin.attachManager` / `detachManager`
 on either side: a `ProviderRef` or a nested manager hands itself to a manager
-(`_addContainer`), and leaves again on `_close`, which each class overrides as
-`detachManager(); super._close();`.
+(`_addContainer`), and leaves again on `dispose()`, which `ProviderRef` and
+`ProviderContainerManager` override as `detachManager(); super.dispose();`.
 
 `RouteNode` gives each route its own manager: `init(manager)` attaches it to the
 parent, `clear()` and `close()` release the route's refs.

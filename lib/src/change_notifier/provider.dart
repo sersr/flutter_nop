@@ -542,7 +542,7 @@ final class _ProviderInstance<T, P>
   void _dispose() {
     if (_closed) return;
     super._dispose();
-    _childRef._close();
+    _childRef.dispose();
     _creator._onRemove(this);
   }
 
@@ -688,7 +688,7 @@ mixin ProviderStateMixin<T extends StatefulWidget> on State<T> {
 
   @override
   void dispose() {
-    ref._close();
+    ref.dispose();
     super.dispose();
   }
 }
