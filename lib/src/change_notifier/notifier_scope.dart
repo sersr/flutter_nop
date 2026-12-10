@@ -540,16 +540,28 @@ mixin _ElementMixin on Element, NotifierMixin {
   }
 }
 
-/// Keeps strong references to objects owned by this notifier.
+/// Keeps one weak [Ref] alive per notifier.
 ///
-/// `ref()` uses it to keep the weak [Ref] it reads with alive for exactly as
-/// long as the created object; [close] drops all of them at once.
+/// `ref()` reads through a fresh [WeakRef] and hands it here: the stored ref is
+/// what keeps the provider instance alive for exactly as long as this notifier
+/// lives, so only the first one is kept. Later ones are disposed instead of
+/// replacing it — [Ref.dispose] detaches the edge they just registered, which
+/// keeps the provider at one entry however often the value is read.
 mixin StrongNotifierMixin {
-  final _strongList = <Object>{};
+  WeakRef? _ref;
 
-  void addStrong(Object strong) {
-    if (_closed) return;
-    _strongList.add(strong);
+  bool addStrong(WeakRef ref) {
+    if (_closed) {
+      ref.dispose();
+      return false;
+    }
+    if (_ref != null) {
+      ref.dispose();
+      return false;
+    }
+
+    _ref = ref;
+    return true;
   }
 
   var _closed = false;
@@ -557,7 +569,8 @@ mixin StrongNotifierMixin {
   void close() {
     if (_closed) return;
     _closed = true;
-    _strongList.clear();
+    _ref?.dispose();
+    _ref = null;
   }
 }
 

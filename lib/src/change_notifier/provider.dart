@@ -206,7 +206,7 @@ abstract class ProviderBase with AlScopeManager, StrongNotifierMixin {
 extension StrongValueNotifierExt<T extends StrongNotifierMixin, P>
     on InstanceCreator<T, P> {
   T ref({String? group, Object? key}) {
-    final Ref ref = WeakRef();
+    final WeakRef ref = .new();
     final v = get(ref, group: group, key: key);
     v.addStrong(ref);
     return v;
@@ -218,10 +218,10 @@ extension StrongValueNotifierParamsExt<
   P extends Object
 >
     on InstanceCreatorParams<T, P> {
-  T ref(P params, {Ref? ref, String? group, Object? key}) {
-    final Ref weakRef = ref ?? .weakRef();
+  T ref(P params, {String? group, Object? key}) {
+    final WeakRef weakRef = .new();
     final v = get(weakRef, params, group: group, key: key);
-    if (weakRef.isWeakRef) v.addStrong(weakRef);
+    v.addStrong(weakRef);
     return v;
   }
 }
@@ -469,8 +469,8 @@ final class _ProviderInstance<T, P>
   void _updateRef() {
     _finalInstance.detach(_finalKey);
     if (!isWeakRef) {
-      _timerRef?.cancel();
-      _timerRef = null;
+      // _timerRef?.cancel();
+      // _timerRef = null;
       final ref = _reference?.target;
       if (ref case T? v) {
         __instance ??= v;
@@ -480,24 +480,14 @@ final class _ProviderInstance<T, P>
       return;
     }
 
-    _startRefTimer();
-  }
-
-  Timer? _timerRef;
-  void _startRefTimer() {
-    if (_closed) return;
-    if (_timerRef case var t? when t.isActive) return;
-
-    _timerRef?.cancel();
-    _timerRef = Timer(afterDispose, _checkRef);
+    _checkRef();
   }
 
   void _checkRef() {
-    if (!isWeakRef) {
-      _finalInstance.detach(_finalKey);
-      return;
-    }
-
+    // if (!isWeakRef) {
+    //   _finalInstance.detach(_finalKey);
+    //   return;
+    // }
     if (__instance case Object v) {
       _reference = .new(v);
       _finalInstance.attach(v, _finalKey, detach: _finalKey);
