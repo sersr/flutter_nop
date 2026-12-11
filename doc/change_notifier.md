@@ -150,19 +150,24 @@ final class SettingController extends ProviderBase {
 
 final class ConfigController extends ProviderBase {
   ConfigController(super.ref)
-    : settings = SettingController.provider.get(ref);
+    : settings = SettingController.provider.get(ref).value;
 
   final SettingController settings;
   static final provider = InstanceCreator(ConfigController.new);
 }
 ```
 
+`get(ref)` returns a `ProviderHandle<T>`: the provider plus the ref the read came
+through. `.value` reads again through that ref (recording the edge), `.dispose()`
+closes the ref. It does not own the provider — the dependents and the holder slot
+do. The example above only needs the edge, so it takes `.value` right away.
+
 Reading it from a widget:
 
 ```dart
 Widget buildSettings() {
   return (context, ref) {
-    final controller = SettingController.provider.get(ref);
+    final controller = SettingController.provider.get(ref).value;
     return Text('${controller.enabled}');
   }.cs; // NotifyScope.provider
 }
@@ -200,34 +205,55 @@ A provider instance is created on first access and lives in the creator's cache.
   and rebuilt on change.
 - **Weak readers** (`Ref.weakRef()`, `WeakRef`, one-shot lookups): they are stored
   as `WeakReference` in `_weakRefs`, so they never keep a provider alive.
+- **`Ref.tempRef()`**: registers nothing, so it can neither pin a provider nor
+  promote a weakly held object. It still counts as a read — see the timers below.
 
-The bookkeeping lives in `ProviderMixin` on the provider side: `_strongRefs` is
-a `Set<Ref>` of strong readers, `_weakRefs` is keyed by `Ref._cacheKey` and holds
-a `WeakReference<Ref>`, and `_weakRefFinalizer` drops the entry once that ref is
-collected. A `StrongRef` mirrors the same edges on the reader side in
-`StrongRef._providers`, so both ends can walk the graph.
+The bookkeeping is split in two. `ProviderMixin` owns the dependents:
+`_strongRefs` is a `Set<Ref>`, `_weakRefs` is keyed by `Ref._cacheKey` and holds a
+`WeakReference<Ref>`, and `_weakRefFinalizer` drops the entry once that ref is
+collected. `_ProviderSlotMixin` owns the holder, which is always in exactly
+one state:
 
-Every change of that set goes through `onDependentsChanged`, which runs two
-independent timers, both `afterDispose` (5s):
-
-| timer | started when | what it does |
+| state | invariant | entered by |
 | --- | --- | --- |
-| `_timerRef` | only weak readers are left | `_checkRef()`: move the object from `__instance` into `_reference` and attach `_finalInstance`, so a later GC disposes the instance |
-| `_timer` | no readers at all | `_dispose()`: close the object, run its hooks, drop the cache entry |
+| `_Hold.none` | no object, slot still open | `_promote` of an object that was already collected |
+| `_Hold.strong` | `__instance` holds it, kept alive | `_create`, `_promote` |
+| `_Hold.weak` | `_weak` holds it; only `_weakFinalizer` sees it dies | `_demote` |
 
-Going back to a non-weak state (a strong reader arrives, or the last weak one is
-removed) cancels `_timerRef` and restores the object from `_reference`, so the
-instance and its state survive any read within the grace period.
+`isWeakRef` is decided by `_strongRefs.isEmpty` alone: weak readers, and the
+absence of readers, never make a provider strong. Every change of the dependent
+set funnels through `_syncHolder`, which runs two grace timers, both `afterDispose`
+(5s):
 
-- `ProviderBase` hooks: `onInit`, `onReCreate` (with `singleInstance = true`),
-  `onRefresh`, `onStartTimer` / `onStopTimer` (grace timer), `onDispose`.
-- Hooks only run while the object is reachable. On the `_timer` path it is, so
-  `onDispose` and `disposeScope()` run. On the finalizer path it has already been
-  collected, so both are skipped by design and only the instance and its cache
-  entry are cleaned up — no copy of `onDispose` is kept, since holding one would
-  pin the object and the finalizer would never fire.
+| timer | (re)started when | what it does |
+| --- | --- | --- |
+| `_demoteTimer` | only weak readers are left | `_demote()`: move the object from `__instance` into `_weak` and attach `_weakFinalizer` |
+| `_disposeTimer` | no readers at all | `_dispose()`: close the object, run its hooks, drop the cache entry |
 
-`ProviderBase.mounted` reports whether the object still belongs to a live instance.
+Both countdowns restart from zero on every ref that comes in, a `tempRef` read
+included (`onTempRead`, the old `_stopTimer(); _startTimer();` pair): a grace
+window only expires `afterDispose` after the last read. A strong reader arriving
+during either window cancels it and calls `_promote()`, so the instance and its
+state survive any read gap inside the grace period.
+
+- GC only empties the weak slot. `_onWeakGone(gen)` clears `_weak` and closes the
+  slot only when nothing depends on it any more; whether a provider closes is
+  timer-driven, never GC-driven, which is also what makes the lifecycle testable
+  without waiting for a collection.
+- Each attach builds its own `Finalizer`, closing over the generation `_gen`
+  (bumped by every `_create`), so a callback from an older object returns without
+  touching the current one. `_create` detaches before it replaces the object, for
+  the same reason.
+- Reads never create through the lifecycle helpers: `_peek` returns the reachable
+  object or `null`, so the dispose path cannot run a factory for an object nobody
+  asked for. `_create` refuses to run on a closed slot, and a read that lands on a
+  closed slot delegates back to the creator.
+- `ProviderBase` hooks: `onInit`, `onReCreate`, `onRefresh`,
+  `onStartTimer` / `onStopTimer` (a grace window opened / closed), `onDispose`.
+- Hooks only run while the object is reachable, so `onDispose` and
+  `disposeScope()` always run on a live object. Nothing keeps a copy of the object
+  alive, so the finalizer is free to fire.
+- `ProviderBase.mounted` reports whether the object still belongs to a live instance.
 
 ### Who owns a ref
 

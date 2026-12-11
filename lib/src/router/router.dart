@@ -171,26 +171,12 @@ class NRouter
     _global.clear();
   }
 
-  ProviderContainerManager get globalDependence => _global.ref;
+  ProviderContainerManager get globalDependence => _global.container;
 
-  T global<T, P>(InstanceCreator<T, P> creator, {Object? group, Object? key}) {
-    return creator.get(_global.ref, group: group, key: key);
-  }
-
-  T globalParams<T, P extends Object>(
-    InstanceCreatorParams<T, P> creator,
-    P params, {
-    Object? group,
-    Object? key,
-  }) {
-    return creator.get(_global.ref, group: group, params, key: key);
-  }
-
-  T get<T, P extends Object?>(
+  ProviderHandle<T> get<T, P extends Object?>(
     InstanceCreator<T, P> creator,
     BuildContext context, {
     Object? key,
-
     Object? group,
     bool useEntryGroup = true,
   }) {
@@ -202,12 +188,18 @@ class NRouter
     }
 
     if (dependence case var dep?) {
-      return creator.get(dep.ref, group: group, key: key);
+      final ref = dep.attach(context, creator);
+      return creator.get(ref, group: group, key: key);
     }
-    return creator.get(_global.ref, group: group, key: key);
+    final ref = _global.attach(context, creator);
+    return creator.get(ref, group: group, key: key);
   }
 
-  T getParams<T, P extends Object>(
+  static Object? getGroup<T>(BuildContext context) {
+    return RouteQueueEntry.of(context)?.getGroup(T);
+  }
+
+  ProviderHandle<T> getParams<T, P extends Object>(
     InstanceCreatorParams<T, P> creator,
     P params,
     BuildContext context, {
@@ -223,52 +215,13 @@ class NRouter
     }
 
     if (dependence case var dep?) {
-      return creator.get(dep.ref, params, group: group, key: key);
+      final ref = dep.attach(context, creator);
+      return creator.get(ref, params, group: group, key: key);
     }
-    return creator.get(_global.ref, params, group: group, key: key);
-  }
-
-  ProviderMixin<T> provider<T, P>(
-    InstanceCreator<T, P> creator,
-    BuildContext context, {
-    Object? key,
-    Object? group,
-    bool useEntryGroup = true,
-  }) {
-    final dependence = getRouteDependence(context);
-
-    if (useEntryGroup && group == null) {
-      final entry = RouteQueueEntry.of(context);
-      group ??= entry?.getGroup(T);
-    }
-
-    if (dependence case var dep?) {
-      return creator.provider(dep.ref, group: group, key: key);
-    }
-    return creator.provider(_global.ref, group: group, key: key);
-  }
-
-  ProviderMixin<T> providerParams<T, P extends Object>(
-    InstanceCreatorParams<T, P> creator,
-    P params,
-    BuildContext context, {
-    Object? group,
-    Object? key,
-    bool useEntryGroup = true,
-  }) {
-    final dependence = getRouteDependence(context);
-
-    if (useEntryGroup && group == null) {
-      final entry = RouteQueueEntry.of(context);
-      group ??= entry?.getGroup(T);
-    }
-
-    if (dependence case var dep?) {
-      return creator.provider(dep.ref, group: group, params, key: key);
-    }
-    return creator.provider(_global.ref, group: group, params, key: key);
+    final ref = _global.attach(context, creator);
+    return creator.get(ref, params, group: group, key: key);
   }
 
   @override
-  RouteNode createNode() => .new()..init(_global.ref);
+  RouteNode createNode() => .new()..init(_global.container);
 }

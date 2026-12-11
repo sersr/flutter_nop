@@ -8,22 +8,42 @@ part of 'notifier_scope.dart';
 /// notified; [StrongRef] is the live one that keeps a local list and forwards
 /// changes. Build one with [Ref.weakRef] or [Ref.strongRef] — the class itself
 /// is not instantiable.
-abstract class Ref {
-  new({this.debugLabel, required this.alwaysWeakRef});
-  factory strongRef({void Function()? onChanged, String? debugLabel}) =
-      StrongRef.new;
+abstract class Ref with ChangeNotifier, ContextManager {
+  new({this.debugLabel, this.isTempRef = false});
+  factory strongRef({String? debugLabel}) = StrongRef.new;
   factory weakRef({String? debugLabel}) = WeakRef.new;
+  factory tempRef({String? debugLabel}) = TempRef.new;
 
   final String? debugLabel;
+
+  Object? debugInfo;
+
+  @override
+  ElementValue create(Element context) {
+    return .new(.new(context), this);
+  }
+
+  /// Forwards a change to [onChanged]. Exceptions are logged instead of
+  /// rethrown, so one broken listener cannot break the propagation loop.
+  void markDirty() {
+    if (_disposed) return;
+    try {
+      notifyListeners();
+      // update();
+    } catch (e, s) {
+      Log.e('$e\n$s');
+    }
+  }
 
   /// `true` when this handle must never keep a provider alive.
   ///
   /// Monotonic: it becomes `true` by construction ([alwaysWeakRef]) or through
   /// [dispose], and never goes back to `false`.
-  bool get isWeakRef => alwaysWeakRef || _disposed;
+  @override
+  bool get isWeakRef => _disposed;
 
   /// Weak from the start, see [WeakRef].
-  final bool alwaysWeakRef;
+  final bool isTempRef;
 
   var _disposed = false;
 
@@ -33,32 +53,48 @@ abstract class Ref {
   /// matters: [isWeakRef] only affects *future* reads, so a demoted ref left in
   /// a provider's `_strongRefs` would be pinned by that set forever and the
   /// provider could never fall back to a weak holder.
+  @override
   void dispose() {
     if (_disposed) return;
     _disposed = true;
     _detachProviders();
+    // clearContext();
+    super.dispose();
   }
 
   /// Identity key used as the map key of weak dependents, so a provider can
   /// track this handle without holding it strongly.
   final _cacheKey = Object();
 
-  /// Called by a provider when it is about to recreate itself, so whoever reads
-  /// it can rebuild in turn.
-  ///
-  /// Only strong handles receive it: `addDependent` routes weak ones to
-  /// `_weakRefs`, and only `_strongRefs` are notified.
-  void markDirty();
+  bool get hasProviders;
 
+  /// Registers [provider] as something this ref reads.
+  void _dependOn(ProviderMixin provider) {}
+
+  /// Drops every dependency edge but keeps the ref open.
+  ///
+  /// Used before a recreate and before a refresh: the providers stay alive and
+  /// are read again while rebuilding, so the edges are rebuilt from scratch.
+  void _detachProviders() {}
+
+  /// Refreshes everything this ref reads, then marks itself dirty so the next
+  /// read rebuilds. Guarded against re-entry, since a provider hook may refresh
+  /// its ref again.
+  void refresh() {}
+}
+
+mixin RefProviderMixin on Ref {
   /// Providers this ref reads; mirrored in each provider's dependents.
   ///
   /// A weak handle keeps this list too, so [refresh] works from either kind.
   /// What makes it weak is only how the *provider* stores it.
   final _providers = <ProviderMixin>{};
 
+  @override
   bool get hasProviders => _providers.isNotEmpty;
 
   /// Registers [provider] as something this ref reads.
+  @override
   void _dependOn(ProviderMixin provider) {
     if (_disposed) {
       // A demoted handle has no lifetime left to walk the graph with: it shows
@@ -75,6 +111,7 @@ abstract class Ref {
   ///
   /// Used before a recreate and before a refresh: the providers stay alive and
   /// are read again while rebuilding, so the edges are rebuilt from scratch.
+  @override
   void _detachProviders() {
     if (_providers.isEmpty) return;
 
@@ -87,9 +124,7 @@ abstract class Ref {
 
   var _refreshing = false;
 
-  /// Refreshes everything this ref reads, then marks itself dirty so the next
-  /// read rebuilds. Guarded against re-entry, since a provider hook may refresh
-  /// its ref again.
+  @override
   void refresh() {
     if (_refreshing) return;
     if (_disposed) return;
@@ -118,13 +153,11 @@ abstract class Ref {
 /// It keeps the same `_providers` list a [StrongRef] does, so [refresh] works:
 /// it reaches every provider this handle read, then lands in a no-op
 /// [markDirty] — a weak reader has no local rebuild to trigger.
-final class WeakRef extends Ref {
-  new({super.debugLabel}) : super(alwaysWeakRef: true);
+final class WeakRef extends Ref with RefProviderMixin {
+  new({super.debugLabel}) : super(isTempRef: false);
 
-  /// Unreachable from the framework: a weak handle never enters `_strongRefs`,
-  /// so no provider ever asks it to rebuild.
   @override
-  void markDirty() {}
+  bool get isWeakRef => true;
 
   static T run<T>(T Function(Ref ref) task) {
     final ref = WeakRef();
@@ -150,23 +183,24 @@ final class WeakRef extends Ref {
 /// `removeDependent` so the provider learns it is no longer read.
 ///
 /// It is strong from construction; it turns weak through [dispose].
-final class StrongRef extends Ref {
-  new({this.onChanged, super.debugLabel}) : super(alwaysWeakRef: false);
+final class StrongRef extends Ref with RefProviderMixin {
+  new({super.debugLabel}) : super(isTempRef: false);
+}
 
-  /// Reported when one of `_providers` changes. `null` means nobody wants the
-  /// notification and only the dirty flag is kept up to date.
-  final void Function()? onChanged;
-
-  /// Forwards a change to [onChanged]. Exceptions are logged instead of
-  /// rethrown, so one broken listener cannot break the propagation loop.
+/// A [Ref] that reads once and registers nothing.
+///
+/// It never becomes a dependent, so it can neither pin a provider nor promote a
+/// weakly held object. It still counts as a read: the provider restarts its
+/// grace countdown for it, so a provider kept alive only by `tempRef` reads is
+/// released one `afterDispose` after the last of them.
+final class TempRef extends Ref {
+  new({super.debugLabel}) : super(isTempRef: true);
   @override
-  void markDirty() {
-    if (_disposed || onChanged == null) return;
-    try {
-      onChanged?.call();
-    } catch (e, s) {
-      Log.e('$e\n$s');
-    }
+  bool get hasProviders => false;
+
+  @override
+  void _dependOn(ProviderMixin<dynamic> provider) {
+    provider.onTempRead();
   }
 }
 
@@ -182,8 +216,9 @@ final class ProviderRefParams<P> extends ProviderRef {
 /// [ProviderContainerManager], which lets a container refresh reach every ref
 /// below it. [ProviderRefParams] adds the typed `params` used as a cache key.
 final class ProviderRef extends StrongRef with ProviderContainerMixin {
-  new _inner({required void Function() onChanged, super.debugLabel})
-    : super(onChanged: onChanged);
+  new _inner({required this.onChanged, super.debugLabel}) : super();
+
+  final VoidCallback onChanged;
 
   /// Binds this ref to the nearest container: the enclosing
   /// [ProviderContainer] scope, the router's global dependence, or
@@ -192,11 +227,16 @@ final class ProviderRef extends StrongRef with ProviderContainerMixin {
     if (_manager != null) return;
     if (isWeakRef) return;
 
-    final manager =
-        ProviderContainerManager._of(context) ??
-        NRouter.maybeOf(context)?.globalDependence ??
-        ProviderContainerManager.global;
-    attachManager(manager);
+    attachManager(ProviderContainerMixin.of(context));
+  }
+
+  @override
+  void markDirty() {
+    if (_disposed) return;
+    super.markDirty();
+    try {
+      onChanged();
+    } catch (_) {}
   }
 
   /// Leaves the manager first, then disposes like [StrongRef.dispose].
@@ -215,7 +255,12 @@ final class ProviderRef extends StrongRef with ProviderContainerMixin {
 mixin ProviderContainerMixin {
   ProviderContainerManager? _manager;
 
-  bool get isWeakRef;
+  static ProviderContainerManager of(BuildContext? context) {
+    return ProviderContainerManager.of(context) ??
+        NRouter.maybeOf(context)?.globalDependence ??
+        ProviderContainerManager.global;
+  }
+
   void refresh();
 
   /// Registers this to [manager]. Idempotent, and skipped for weak refs because
@@ -223,7 +268,6 @@ mixin ProviderContainerMixin {
   void attachManager(ProviderContainerManager manager) {
     if (identical(manager, this)) return;
     if (_manager != null) return;
-    if (isWeakRef) return;
     manager._addContainer(this);
     _manager = manager;
   }
@@ -238,11 +282,11 @@ mixin ProviderContainerMixin {
 ///
 /// [global] is the root every [ProviderContainer] hangs off; each widget
 /// subtree gets its own instance so a rebuild stays scoped.
-final class ProviderContainerManager extends StrongRef
-    with ProviderContainerMixin {
-  new({super.debugLabel});
+final class ProviderContainerManager
+    with ProviderContainerMixin, ContextManager {
+  new({this.debugLabel});
+  final String? debugLabel;
   static final global = ProviderContainerManager();
-
   bool get hasContainers => _containers.isNotEmpty;
 
   /// Everything registered to this manager. It only holds their identity: each
@@ -258,6 +302,8 @@ final class ProviderContainerManager extends StrongRef
     if (identical(container, this)) return;
     _containers.remove(container);
   }
+
+  var _refreshing = false;
 
   /// Refreshes every registered ref first, then its own providers through
   /// [StrongRef.refresh].
@@ -275,22 +321,22 @@ final class ProviderContainerManager extends StrongRef
       Log.e('$e\n$s');
     }
     _refreshing = false;
-
-    super.refresh();
   }
 
   /// A nested manager (a [ProviderContainer] subtree, a [RouteNode]) leaves its
   /// parent first, then disposes like [StrongRef.dispose].
-  @override
+  var _disposed = false;
   void dispose() {
+    _disposed = true;
     detachManager();
-    super.dispose();
+    clearContext();
   }
 
-
+  @override
+  bool get isWeakRef => _disposed;
 
   /// The manager exposed by the nearest enclosing [ProviderContainer].
-  static ProviderContainerManager? _of(BuildContext? context) {
+  static ProviderContainerManager? of(BuildContext? context) {
     return context
         ?.getInheritedWidgetOfExactType<_ProviderContainerScope>()
         ?.container;
@@ -318,6 +364,7 @@ class _ProviderContainerState extends State<ProviderContainer> {
   @override
   void dispose() {
     ProviderContainerManager.global._removeContainer(container);
+    container.dispose();
     super.dispose();
   }
 
@@ -327,12 +374,107 @@ class _ProviderContainerState extends State<ProviderContainer> {
   }
 }
 
-/// Exposes the subtree's manager, see [ProviderContainerManager._of].
+/// Exposes the subtree's manager, see [ProviderContainerManager.of].
 class _ProviderContainerScope extends InheritedWidget {
   const new({required super.child, required this.container});
   final ProviderContainerManager container;
   @override
   bool updateShouldNotify(covariant _ProviderContainerScope oldWidget) {
     return container != oldWidget.container;
+  }
+}
+
+final class ElementKey {
+  new(this.key);
+  final int key;
+
+  @override
+  int get hashCode => key;
+
+  @override
+  bool operator ==(Object other) {
+    if (other is! ElementKey) return false;
+    return key == other.key;
+  }
+}
+
+final class ElementValue {
+  new(this.element, this.ref);
+  final WeakReference<Element> element;
+  final Ref ref;
+  Object? info;
+}
+
+mixin ContextManager {
+  final _weakRefs = <ElementKey, ElementValue>{};
+
+  late final _finalizer = Finalizer(_removeIfUnmounted);
+
+  void _removeIfUnmounted(ElementKey key) {
+    _weakRefs.remove(key);
+  }
+
+  bool get isWeakRef;
+
+  ElementValue create(Element context) {
+    return .new(.new(context), .weakRef());
+  }
+
+  Ref attach(BuildContext context, Object debugObj) {
+    if (!context.mounted) return .weakRef();
+    if (isWeakRef) return .weakRef();
+
+    if (context is! Element) {
+      Log.e('error: $context must a Element.');
+      return .weakRef();
+    }
+
+    final key = ElementKey(identityHashCode(context));
+
+    final v = _weakRefs.putIfAbsent(key, () {
+      _finalizer.attach(context, key, detach: key);
+      final page = ModalRoute.of(context);
+
+      final value = create(context);
+      if (noplogEnabled) {
+        final info = "${page?.settings.name} ${key.key} $debugObj";
+        value
+          ..info = info
+          ..ref.debugInfo ??= info;
+      }
+      return value;
+    });
+
+    return v.ref;
+  }
+
+  void update() {
+    final list = _weakRefs.entries;
+    for (var item in list) {
+      final key = item.key;
+      final element = item.value.element.target;
+      if (element == null || !element.mounted) {
+        _weakRefs.remove(key);
+        continue;
+      }
+
+      element.markNeedsBuild();
+    }
+  }
+
+  void clearContext() {
+    final keys = _weakRefs.keys.toList();
+    assert(() {
+      if (!noplogEnabled) return true;
+      for (var item in _weakRefs.values) {
+        nopLog.w('clear: ${item.info}');
+      }
+      return true;
+    }());
+
+    _weakRefs.clear();
+    for (var key in keys) {
+      _finalizer.detach(key);
+    }
   }
 }

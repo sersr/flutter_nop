@@ -2,7 +2,7 @@ part of 'router.dart';
 
 extension GetTypeStateExt on State<StatefulWidget> {
   /// [group] shared group
-  T get<T, P extends Object?>(
+  ProviderHandle<T> get<T, P extends Object?>(
     InstanceCreator<T, P> creator, {
     Object? group,
     Object? key,
@@ -16,7 +16,7 @@ extension GetTypeStateExt on State<StatefulWidget> {
     );
   }
 
-  T getParams<T, P extends Object>(
+  ProviderHandle<T> getParams<T, P extends Object>(
     InstanceCreatorParams<T, P> creator,
     P params, {
     Object? group,
@@ -39,12 +39,22 @@ extension GetTypeStateExt on State<StatefulWidget> {
 
 extension GetTypeExt on BuildContext {
   /// [group] shared group
-  T get<T, P extends Object?>(
+  ProviderHandle<T> get<T, P extends Object?>(
     InstanceCreator<T, P> creator, {
     Object? group,
     Object? key,
     bool useEntryGroup = true,
   }) {
+    final container = ProviderContainerManager.of(this);
+
+    if (container != null) {
+      if (useEntryGroup) {
+        group ??= NRouter.getGroup(this);
+      }
+      final ref = container.attach(this, creator);
+      return creator.get(ref, key: key, group: group);
+    }
+
     final router = NRouter.of(this);
     return router.get<T, P>(
       creator,
@@ -55,13 +65,23 @@ extension GetTypeExt on BuildContext {
     );
   }
 
-  T getParams<T, P extends Object>(
+  ProviderHandle<T> getParams<T, P extends Object>(
     InstanceCreatorParams<T, P> creator,
     P params, {
     Object? group,
     Object? key,
     bool useEntryGroup = true,
   }) {
+    final container = ProviderContainerManager.of(this);
+
+    if (container != null) {
+      if (useEntryGroup) {
+        group ??= NRouter.getGroup(this);
+      }
+      final ref = container.attach(this, creator);
+      return creator.get(ref, params, key: key, group: group);
+    }
+
     final router = NRouter.of(this);
     return router.getParams<T, P>(
       creator,

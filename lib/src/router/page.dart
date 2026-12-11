@@ -179,6 +179,9 @@ class MaterialIgnorePage<T> extends MaterialPage<T> with RouteQueueEntryPage {
   final RouteQueueEntry entry;
 
   @override
+  String? get name => entry.path;
+
+  @override
   Route<T> createRoute(BuildContext context) {
     return _MaterialIgnorePageRoute(
       page: this,

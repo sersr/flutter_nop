@@ -1,6 +1,5 @@
-import 'package:flutter_nop/src/change_notifier/notifier_scope.dart';
+import 'package:flutter_nop/flutter_nop.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nop/nop.dart';
 
 String getFirst(Ref ref) {
   secondProvider.get(ref);
@@ -39,7 +38,7 @@ void main() {
       expect(list.first.current, list.last.current);
     }
 
-    Log.w(error);
+    nopLog.w(error);
     check();
   });
 }

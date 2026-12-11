@@ -30,17 +30,13 @@ mixin ProviderMixin<T> {
   T get value;
   T get(Ref ref);
 
-  /// `true` only when this provider has no strong reference at all.
+  /// `true` when this provider has no strong reference at all.
   ///
-  /// It is `false` as soon as one dependent is registered as a strong
-  /// dependency; it is `true` when every dependent is a weak reference
-  /// (`Ref.weakRef` / `WeakRef` / a disposed or closed `Ref`), or when the weak
-  /// ones are already collected (`WeakReference.target` is `null`).
-  bool get isWeakRef {
-    if (_strongRefs.isNotEmpty) return false;
-    if (_weakRefs.isEmpty) return false;
-    return _weakRefs.values.every((e) => e.target?.isWeakRef != false);
-  }
+  /// Strength is decided by [_strongRefs] alone: weak dependents, and the
+  /// absence of any dependent, never make a provider strong. Whether a live
+  /// object is then held strongly, weakly or not at all is a separate decision,
+  /// kept in `_ProviderSlotMixin._hold`.
+  bool get isWeakRef => _strongRefs.isEmpty;
 
   void addDependent(Ref ref) {
     assertWeakDependents();
@@ -106,71 +102,250 @@ mixin ProviderMixin<T> {
   }
 
   void onDependentsChanged() {}
+
+  /// A [TempRef] read: nothing is registered, but it still counts as a ref
+  /// coming in, so the provider restarts its grace countdown.
+  void onTempRead() {}
+
   void handleRefresh();
   void refresh() => handleRefresh();
 }
 
-/// Instance lifecycle: creation flags, the disposal grace timer and the hooks
-/// forwarded to [ProviderBase].
-mixin _ProviderInstanceMixin<T, P> on ProviderMixin<T> {
-  var _inited = false;
-  var _closed = false;
+/// Which slot holds the instance right now.
+enum _Hold {
+  /// No object: the next read builds one.
+  none,
 
-  T? get _instanceRef;
+  /// [__instance] keeps the object alive.
+  strong,
+
+  /// [_weak] holds it, and only [_weakFinalizer] notices when it is gone.
+  weak,
+}
+
+/// Creation phase of the slot.
+enum _Phase {
+  /// A create is running; dependents reading the slot are rejected through
+  /// [ProviderNotReadyError].
+  creating,
+  ready,
+  closed,
+}
+
+/// The instance holder: which slot holds the object right now, the grace timers
+/// that move it between slots, and the hooks forwarded to [ProviderBase].
+///
+/// It knows nothing about how an object is built ([_ProviderInstance] does the
+/// creating) and nothing about the cache; it only answers "is there an object,
+/// who holds it, and when does it stop being held".
+///
+/// The slot is always in exactly one [_Hold] state, and it only changes in
+/// [_syncHolder], the instance's own `_create`, or [_dispose]. GC may empty the weak
+/// slot ([_onWeakGone]) but never decides whether the provider closes: that
+/// stays timer-driven, hence deterministic and testable.
+mixin _ProviderSlotMixin<T> on ProviderMixin<T> {
+  _Phase _phase = _Phase.creating;
+  _Hold _hold = _Hold.none;
+
+  /// Only while [_hold] is [_Hold.strong].
+  Object? __instance;
+
+  /// Only while [_hold] is [_Hold.weak].
+  WeakReference? _weak;
+
+  /// Bumped by every create, so a finalizer callback can prove which object it
+  /// was attached to.
+  int _gen = 0;
+  Finalizer? _weakFinalizer;
+  final _weakToken = Object();
+
+  /// The instance when it is reachable right now. Never creates one, so the
+  /// dispose path cannot run a factory for an object nobody asked for.
+  T? get _peek;
+  void _dispose();
+
   Duration get afterDispose;
-  P get params;
 
-  Timer? _timer;
+  Timer? _demoteTimer;
+  Timer? _disposeTimer;
+  var _inGrace = false;
 
-  void _init() {
+  bool get _inited => _phase == _Phase.ready;
+  bool get _closed => _phase == _Phase.closed;
+
+  void _init(T instance) {
     assert(!_closed);
-    _stopTimer();
-    if (_instanceRef case ProviderBase i) {
+    _cancelTimers();
+    _phase = _Phase.ready;
+    _hold = _Hold.strong;
+    if (instance case ProviderBase i) {
       i._instance = this;
       i.onInit();
     }
-    _inited = true;
   }
 
-  void _startTimer() {
+  /// Brings the slot in line with the dependents. The only place that decides
+  /// between strong, weak and empty.
+  void _syncHolder() {
     if (_closed) return;
-    if (_timer case var t? when t.isActive) return;
-    _timer?.cancel();
-    _timer = Timer(afterDispose, _dispose);
-    if (_instanceRef case ProviderBase i) {
-      i.onStartTimer();
+
+    if (!isWeakRef) {
+      // A strong dependent is back: keep the object and give up whatever the
+      // grace window would have done to it.
+      _cancelDemote();
+      if (_hold == _Hold.weak) _promote();
+      if (_hold != _Hold.none) _cancelDispose();
+      return;
+    }
+
+    if (hasNoDependents) {
+      _cancelDemote();
+      // Nothing depends on an empty slot, so it closes right away; a held
+      // object gets the grace window first.
+      if (_hold == _Hold.none) {
+        _dispose();
+      } else {
+        _armDispose();
+      }
+      return;
+    }
+
+    // Only weak readers left: hold it strongly for one more grace window, then
+    // let it become collectable.
+    _cancelDispose();
+    if (_hold == _Hold.strong) _armDemote();
+  }
+
+  /// Hands the object to a weak slot so nothing pins it any more.
+  void _demote() {
+    _demoteTimer = null;
+    _maybeLeaveGrace();
+    if (_closed || !isWeakRef) return;
+    if (__instance case final Object v) {
+      _bindWeak(v);
+      _weak = .new(v);
+      __instance = null;
+      _hold = _Hold.weak;
     }
   }
 
-  void _stopTimer() {
-    if (_timer case var t? when t.isActive) {
-      if (_instanceRef case ProviderBase i) {
-        i.onStopTimer();
-      }
+  /// Takes the object back out of the weak slot. Nothing to take means it was
+  /// collected: the slot goes empty and the next read rebuilds.
+  void _promote() {
+    final target = _weak?.target;
+    _unbindWeak();
+    _weak = null;
+    if (target == null || target is! T) {
+      _hold = _Hold.none;
+      return;
     }
-    _timer?.cancel();
-    _timer = null;
+    __instance = target;
+    _hold = _Hold.strong;
+  }
+
+  /// One finalizer per attach, closing over the generation it watches, so a
+  /// late callback from an older object can prove itself stale and return.
+  void _bindWeak(Object v) {
+    _unbindWeak();
+    final gen = _gen;
+    _weakFinalizer = Finalizer((_) => _onWeakGone(gen))
+      ..attach(v, _weakToken, detach: _weakToken);
+  }
+
+  void _unbindWeak() {
+    _weakFinalizer?.detach(_weakToken);
+    _weakFinalizer = null;
+  }
+
+  /// The weakly held object was collected: empty the slot, nothing else.
+  void _onWeakGone(int gen) {
+    if (gen != _gen || _hold != _Hold.weak || _closed) return;
+    _weak = null;
+    _hold = _Hold.none;
+    _weakFinalizer = null;
+    // No strong dependent left, so the state is gone for good: close the slot
+    // now instead of waiting for a read that may never come.
+    if (hasNoDependents) _dispose();
+  }
+
+  /// (Re)starts the demote countdown. Any ref that shows up pushes the deadline
+  /// back to a full [afterDispose], so a grace window only ever expires after
+  /// the last read.
+  void _armDemote() {
+    _cancelDemote();
+    _demoteTimer = Timer(afterDispose, _demote);
+    _enterGrace();
+  }
+
+  /// (Re)starts the close countdown, same rule as [_armDemote].
+  void _armDispose() {
+    _cancelDispose();
+    _disposeTimer = Timer(afterDispose, _dispose);
+    _enterGrace();
+  }
+
+  void _cancelDemote() {
+    if (_demoteTimer == null) return;
+    _demoteTimer!.cancel();
+    _demoteTimer = null;
+    _maybeLeaveGrace();
+  }
+
+  void _cancelDispose() {
+    if (_disposeTimer == null) return;
+    _disposeTimer!.cancel();
+    _disposeTimer = null;
+    _maybeLeaveGrace();
+  }
+
+  void _cancelTimers() {
+    _demoteTimer?.cancel();
+    _demoteTimer = null;
+    _disposeTimer?.cancel();
+    _disposeTimer = null;
+    _maybeLeaveGrace();
+  }
+
+  void _maybeLeaveGrace() {
+    if (_demoteTimer == null && _disposeTimer == null) _leaveGrace();
+  }
+
+  void _enterGrace() {
+    if (_inGrace) return;
+    _inGrace = true;
+    if (_peek case ProviderBase i) i.onStartTimer();
+  }
+
+  void _leaveGrace() {
+    if (!_inGrace) return;
+    _inGrace = false;
+    if (_peek case ProviderBase i) i.onStopTimer();
   }
 
   @override
   void handleRefresh() {
     if (_closed) return;
-    if (_instanceRef case ProviderBase i) {
+    // Refresh the live object only: a refresh must never build one.
+    if (_peek case ProviderBase i) {
       i.onRefresh();
     }
   }
 
-  void _dispose() {
-    if (_closed) return;
-    _closed = true;
-
-    Log.w('$T:[$hashCode] $P:[$params] dispose');
-    if (_instanceRef case ProviderBase i) {
-      i.close();
-      i.onDispose();
-      i.disposeScope();
-    }
+  /// A one-shot read is not a dependent, so it cannot promote or pin anything;
+  /// what it does is buy the object another full [afterDispose], exactly like
+  /// the old `_stopTimer(); _startTimer();` pair did.
+  @override
+  void onTempRead() {
+    if (_closed || _hold == _Hold.none || !hasNoDependents) return;
+    _cancelDispose();
+    _armDispose();
   }
+}
+
+abstract class ProviderParamsBase<P extends Object> extends ProviderBase {
+  new(ProviderRefParams<P> super.ref);
+  @override
+  ProviderRefParams<P> get ref => super.ref as ProviderRefParams<P>;
 }
 
 /// Base class for objects built by an [InstanceCreator].
@@ -186,13 +361,11 @@ mixin _ProviderInstanceMixin<T, P> on ProviderMixin<T> {
 abstract class ProviderBase with AlScopeManager, StrongNotifierMixin {
   ProviderBase(this.ref);
 
-  _ProviderInstanceMixin? _instance;
+  _ProviderSlotMixin? _instance;
 
   final Ref ref;
 
   bool get mounted => _instance != null && !_instance!._closed;
-
-  bool get singleInstance => false;
 
   void onInit() {}
   void onReCreate() {}
@@ -200,6 +373,11 @@ abstract class ProviderBase with AlScopeManager, StrongNotifierMixin {
   void onStopTimer() {}
 
   void onRefresh() {}
+  @pragma('vm:prefer-inline')
+  void _disposeInner() {
+    onDispose();
+  }
+
   void onDispose() {}
 }
 
@@ -207,7 +385,7 @@ extension StrongValueNotifierExt<T extends StrongNotifierMixin, P>
     on InstanceCreator<T, P> {
   T ref({String? group, Object? key}) {
     final WeakRef ref = .new();
-    final v = get(ref, group: group, key: key);
+    final v = _provider(group, null as P, key).get(ref);
     v.addStrong(ref);
     return v;
   }
@@ -218,10 +396,11 @@ extension StrongValueNotifierParamsExt<
   P extends Object
 >
     on InstanceCreatorParams<T, P> {
-  T ref(P params, {String? group, Object? key}) {
-    final WeakRef weakRef = .new();
-    final v = get(weakRef, params, group: group, key: key);
-    v.addStrong(weakRef);
+  T ref(P params, {String? group, Object? key, Object? info}) {
+    final WeakRef ref = .new();
+    ref.debugInfo = info;
+    final v = _provider(group, params, key).get(ref);
+    v.addStrong(ref);
     return v;
   }
 }
@@ -259,11 +438,17 @@ class CreatorMixin<T, P> {
     }
   }
 
+  Object? getError({Object? group, Object? key}) {
+    return _caches[genKey(group, null, key)]?.error;
+  }
+
   _ProviderInstance<T, P> _provider(Object? group, P params, Object? key) {
     final gKey = genKey(group, params, key);
 
     final v = _caches[gKey];
-    if (v != null) {
+    // A closed slot is never handed out; `_dispose` normally removes it first,
+    // this is the belt to that suspender.
+    if (v != null && !v._closed) {
       if (v._inited) return v;
 
       // Cached but not fully created yet: the creation path re-entered and asked for it again.
@@ -290,6 +475,25 @@ class CreatorMixin<T, P> {
   }
 }
 
+/// What `get(ref)` hands back: the provider, plus the [ref] the read came
+/// through.
+///
+/// [value] reads again through that ref, so a read here records the dependency;
+/// [dispose] closes the ref. It does not own the provider — the dependents and
+/// the holder slot do.
+final class ProviderHandle<T> {
+  new(this._provider, this.ref);
+  final ProviderMixin<T> _provider;
+  T get value => _provider.get(ref);
+
+  /// The ref this handle reads through; [dispose] closes it.
+  final Ref ref;
+
+  void dispose() {
+    ref.dispose();
+  }
+}
+
 /// Provider factory whose parameter is optional.
 ///
 /// ```dart
@@ -302,16 +506,14 @@ class CreatorMixin<T, P> {
 final class InstanceCreator<T, P extends Object?> extends CreatorMixin<T, P> {
   new(T Function(ProviderRef ref) super.create);
 
-  T get(Ref ref, {Object? group, Object? key}) {
+  ProviderHandle<T> get(Ref ref, {Object? group, Object? key}) {
+    final provider = _provider(group, null as P, key).._mount(ref);
+    return .new(provider, ref);
+  }
+
+  T tempRef({Object? group, Object? key}) {
+    final Ref ref = .tempRef();
     return _provider(group, null as P, key).get(ref);
-  }
-
-  ProviderMixin<T> provider(Ref ref, {Object? group, Object? key}) {
-    return _provider(group, null as P, key).._mount(ref);
-  }
-
-  Object? getError(Ref ref, {Object? group, Object? key}) {
-    return _caches[genKey(group, null, key)]?.error;
   }
 
   void refresh({Object? group, Object? key}) {
@@ -330,16 +532,14 @@ final class InstanceCreatorParams<T, P extends Object>
     extends CreatorMixin<T, P> {
   new(super.create);
 
-  T get(Ref ref, P params, {Object? group, Object? key}) {
+  ProviderHandle<T> get(Ref ref, P params, {Object? group, Object? key}) {
+    final provider = _provider(group, params, key).._mount(ref);
+    return .new(provider, ref);
+  }
+
+  T tempRef(P params, {Object? group, Object? key}) {
+    final Ref ref = .tempRef();
     return _provider(group, params, key).get(ref);
-  }
-
-  ProviderMixin<T> provider(Ref ref, P params, {Object? group, Object? key}) {
-    return _provider(group, params, key).._mount(ref);
-  }
-
-  Object? getError(Ref ref, P params, {Object? group, Object? key}) {
-    return _caches[genKey(group, params, key)]?.error;
   }
 
   void refresh(P params, {Object? group, Object? key}) {
@@ -348,12 +548,11 @@ final class InstanceCreatorParams<T, P extends Object>
 }
 
 final class _ProviderInstance<T, P>
-    with ProviderMixin<T>, _ProviderInstanceMixin<T, P>, NotifierMixin {
+    with ProviderMixin<T>, _ProviderSlotMixin<T>, NotifierMixin {
   new _(this._creator, this.group, this.params, this.key);
 
   final CreatorMixin<T, P> _creator;
   final Object? group;
-  @override
   final P params;
   final Object? key;
 
@@ -362,7 +561,6 @@ final class _ProviderInstance<T, P>
     params: params,
   );
 
-  T? __instance;
   Object? _error;
   StackTrace? _errorStackTrace;
 
@@ -372,17 +570,30 @@ final class _ProviderInstance<T, P>
   @override
   T get value => instance;
 
-  T get instance => _instanceRef as T;
+  /// The instance, building one when the slot is empty.
+  ///
+  /// All reads land here, so this is the only place that may run the factory;
+  /// the lifecycle itself goes through [_peek] and never creates.
+  T get instance {
+    if (_read() case final T v) return v;
+    throw StateError(
+      '$this is closed; read it through its creator to build a new one.',
+    );
+  }
 
   @override
-  T? get _instanceRef {
-    assert(_inited || isWeakRef || __instance is T);
-    if (_isDirty && !_closed) _create();
+  T? get _peek => switch (_hold) {
+    _Hold.strong => __instance as T?,
+    _Hold.weak => _weak?.target as T?,
+    _Hold.none => null,
+  };
 
-    if (isWeakRef) {
-      return _reference?.target as T? ?? __instance;
-    }
-    return __instance;
+  /// Read path: rebuilds when the slot is empty, stale, or holding an object
+  /// that was already collected. Returns `null` once the slot is closed.
+  T? _read() {
+    if (_closed) return null;
+    if (_isDirty || _peek is! T) _create();
+    return _peek;
   }
 
   Object? get error => _error;
@@ -392,6 +603,12 @@ final class _ProviderInstance<T, P>
   @override
   T get(Ref ref) {
     assert(!identical(ref, _childRef));
+    if (_closed) {
+      // Nothing holds this slot any more: hand the read to the creator so it
+      // builds a fresh one under the same key instead of reviving this one.
+      return _creator._provider(group, params, key).get(ref);
+    }
+
     _mount(ref);
     return instance;
   }
@@ -404,14 +621,28 @@ final class _ProviderInstance<T, P>
   }
 
   void _create() {
-    if (_inited) {
-      if (!_isDirty) return;
-      if (__instance case ProviderBase i when i.singleInstance) {
+    if (_closed) return;
+
+    final wasReady = _inited;
+    if (wasReady) {
+      if (!_isDirty && _peek is T) return;
+      // A provider object recreates in place; everything else is rebuilt.
+      if (_peek case ProviderBase i) {
         i.onReCreate();
         markRecreated();
         return;
       }
     }
+
+    // Nothing still attached to an older object may reach the object this call
+    // is about to build.
+    _cancelTimers();
+    _unbindWeak();
+    final previous = _peek;
+    _weak = null;
+    __instance = null;
+    _hold = _Hold.none;
+    _gen += 1;
 
     markRecreated();
     _childRef._detachProviders();
@@ -419,21 +650,17 @@ final class _ProviderInstance<T, P>
     try {
       _error = null;
       _errorStackTrace = null;
-      T? i;
-      if (_inited) i = __instance;
-      __instance = _createInstance();
+      final instance = __instance = _createInstance();
 
-      if (i case ProviderBase i) {
-        i.close();
-        i.onDispose();
+      if (previous case AlScopeManager i when i is! ProviderBase) {
         i.disposeScope();
       }
 
-      _init();
+      _init(instance);
     } catch (e, s) {
       _error = e;
       _errorStackTrace = s;
-      if (!_inited) rethrow;
+      if (!wasReady) rethrow;
     }
   }
 
@@ -448,6 +675,7 @@ final class _ProviderInstance<T, P>
     }
 
     stack.add(current);
+
     try {
       return runZoned(
         () => _creator._create(_childRef),
@@ -458,52 +686,8 @@ final class _ProviderInstance<T, P>
     }
   }
 
-  WeakReference? _reference;
-  final _finalKey = Object();
-  late final _finalInstance = Finalizer(_onObjectDispose);
-
-  void _onObjectDispose(v) {
-    _dispose();
-  }
-
-  void _updateRef() {
-    _finalInstance.detach(_finalKey);
-    if (!isWeakRef) {
-      // _timerRef?.cancel();
-      // _timerRef = null;
-      final ref = _reference?.target;
-      if (ref case T? v) {
-        __instance ??= v;
-      }
-
-      _reference = null;
-      return;
-    }
-
-    _checkRef();
-  }
-
-  void _checkRef() {
-    // if (!isWeakRef) {
-    //   _finalInstance.detach(_finalKey);
-    //   return;
-    // }
-    if (__instance case Object v) {
-      _reference = .new(v);
-      _finalInstance.attach(v, _finalKey, detach: _finalKey);
-      __instance = null;
-    }
-  }
-
   @override
-  void onDependentsChanged() {
-    _updateRef();
-    if (hasNoDependents) {
-      _startTimer();
-    } else {
-      _stopTimer();
-    }
-  }
+  void onDependentsChanged() => _syncHolder();
 
   /// Guards [handleRefresh] against `onRefresh` refreshing itself, which would
   /// otherwise recurse through the ref -> instance -> hook chain.
@@ -521,10 +705,33 @@ final class _ProviderInstance<T, P>
     }
   }
 
+  /// The single close path: reached from the dispose timer, from [_onWeakGone]
+  /// when the collected object left nothing behind, and never from a read.
   @override
   void _dispose() {
     if (_closed) return;
-    super._dispose();
+    _phase = _Phase.closed;
+    _cancelTimers();
+    _unbindWeak();
+
+    final instance = _peek;
+    __instance = null;
+    _weak = null;
+    _hold = _Hold.none;
+    _error = null;
+    _errorStackTrace = null;
+    _strongRefs.clear();
+    _weakRefs.clear();
+
+    Log.w('$T:[$hashCode] $P:[$params] dispose');
+    if (instance case ProviderBase i) {
+      i.close();
+      i._disposeInner();
+      i.disposeScope();
+    } else if (instance case AlScopeManager i) {
+      i.disposeScope();
+    }
+
     clear();
     _childRef.dispose();
     _creator._onRemove(this);
@@ -660,7 +867,9 @@ Likely causes:
 /// Read providers through `ref` in `build`; it is closed with the state.
 mixin ProviderStateMixin<T extends StatefulWidget> on State<T> {
   late final ref = ProviderRef._inner(onChanged: _onChanged);
+
   void _onChanged() {
+    if (noplogEnabled) nopLog.w(runtimeType);
     setState(() {});
   }
 
