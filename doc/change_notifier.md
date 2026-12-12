@@ -15,7 +15,7 @@ Everything described here lives in `lib/src/change_notifier/`.
 | `ProviderMixin` + `_ProviderSlotMixin` + `_ProviderInstance` | `provider.dart` | dependency bookkeeping and instance lifetime on the provider side |
 | `CreatorMixin` / `InstanceCreator` / `InstanceCreatorParams` | `provider.dart` | cache + factory + read API + cycle detection |
 | `ProviderHandle` | `provider.dart` | lazy provider handle: `value` / `watch` / `refresh` / `dispose` |
-| `Ref` / `WeakRef` / `StrongRef` / `ProviderRef` / `TempRef` | `ref.dart` | the reader handle |
+| `Ref` / `WeakRef` / `ProviderRef` / `ElementRef` / `TempRef` | `ref.dart` | the reader handle |
 | `ProviderContainerManager` | `ref.dart` | refresh fan-out per subtree / globally |
 | `RouteNode` | `route_node.dart` | one ref (container) per route |
 
@@ -114,7 +114,7 @@ line is just `.mount(this)` — that is the common form in this codebase:
 
 ```dart
 final class ProfileScriptController extends ProviderBase {
-  new _(super.ref);
+  new _();
   static final provider = InstanceCreator(ProfileScriptController._);
 
   late final scripts = () {
@@ -145,22 +145,33 @@ late final ipInfo = () async {
 ## 4. Providers
 
 A provider is a lazily created object identified by `(group, key ?? params)`.
-The factory receives the reader (`Ref`) that caused the creation, so it can read
-other providers and record the dependency edges.
+The factory receives the provider's own `ref` again, so it can read other
+providers and record a provider-to-provider edge. `ProviderBase` is the
+exception: it is constructed **without** the ref, and the instance cannot reach
+it — a controller reads another provider with `hold(holder)` (or `read()` for a
+pure lookup) and stays reactive through notifiers instead.
 
 ```dart
 final class SettingController extends ProviderBase {
-  SettingController(super.ref);
-  static final provider = InstanceCreator(SettingController.new);
+  SettingController();
+  static final provider = InstanceCreator((ref) => SettingController());
 }
 
 final class ConfigController extends ProviderBase {
-  ConfigController(super.ref)
-    : settings = SettingController.provider.watchRef(ref).value;
+  ConfigController()
+    : settings = SettingController.provider.hold(holder).value;
 
   final SettingController settings;
-  static final provider = InstanceCreator(ConfigController.new);
+  static final provider = InstanceCreator((ref) => ConfigController());
 }
+```
+
+A value provider can still depend on another provider:
+
+```dart
+final derived = InstanceCreator<int, void>(
+  (ref) => Other.provider.hold(ref).value * 2,
+);
 ```
 
 ### Reading a provider
@@ -170,30 +181,29 @@ and whether the read records a dependency:
 
 | where | call | returns |
 | --- | --- | --- |
-| a widget that owns a `ref` (`ProviderStateMixin`, a `cs` provider builder) | `SettingController.provider.watchRef(ref).value` | `SettingController` |
+| a widget that owns a `ref` (`cs` provider builder, `NotifyScope.provider`) | `SettingController.provider.hold(ref).value` | `SettingController` |
 | a widget that just needs the value | `SettingController.provider.watch(context)` | `SettingController` |
-| inside another provider (`ref` is `super.ref`) | `SettingController.provider.watchRef(ref).value` | `SettingController` |
-| one-shot read: no dependency, but still counts as a read | `SettingController.provider.read()` | `SettingController` |
+| inside a provider factory (has its own `ref`) | `SettingController.provider.hold(ref).value` | `SettingController` |
+| inside a `ProviderBase` method | `SettingController.provider.hold(holder).value` | `SettingController` |
 | a handle to keep around | `SettingController.provider.get()` | `ProviderHandle<SettingController>` |
 
-`get()` and `watchRef()` are lazy: they only build a handle, the instance is
+`get()` and `hold()` are lazy: they only build a handle, the instance is
 created when `.value` (or the handle's `.watch`) runs. `read()` and
 `watch(context)` return the value directly.
 
-`watch(context)` reads through a **weak** ref attached to the element: it never
-pins a provider and never schedules a rebuild. Rebuilds come from
-`ProviderStateMixin.ref` (a `ProviderRef` whose `onChanged` calls `setState`) or
-from a `Cs` element listening to notifiers.
+`watch(context)` reads through a **weak** `ElementRef`: it does not pin the
+provider, but it does subscribe the element — when the provider is rebuilt, the
+element is marked for a rebuild.
 
 ### ProviderHandle
 
-`get()` / `watchRef()` hand back a `ProviderHandle<T>`: a lazy provider thunk
+`get()` / `hold()` hand back a `ProviderHandle<T>`: a lazy provider thunk
 plus one `Ref`.
 
 | member | what it does |
 | --- | --- |
 | `value` | reads through the handle's ref, recording the dependency |
-| `watch(context)` | attaches the handle's ref to the element, then reads; a weak handle cannot attach (it asserts in debug) — read it with `value` instead |
+| `watch(context)` | attaches the handle's ref to the element, then reads, so the element is rebuilt when the provider changes |
 | `refresh()` | refreshes that one provider |
 | `addListener` / `removeListener` | listen to that provider being recreated |
 | `dispose()` | closes the handle's ref; `get()` starts with a weak ref |
@@ -206,7 +216,7 @@ Reading it from a widget:
 ```dart
 Widget buildSettings() {
   return (context, ref) {
-    final controller = SettingController.provider.watchRef(ref).value;
+    final controller = SettingController.provider.hold(ref).value;
     return Text('${controller.enabled}');
   }.cs; // NotifyScope.provider
 }
@@ -218,7 +228,7 @@ With parameters (`InstanceCreatorParams<T, P>`):
 final profileCreator =
     InstanceCreatorParams<ProfileController, String>(ProfileController.new);
 
-profileCreator.watchRef(ref, 'abc').value;  // cache key: (null, 'abc')
+profileCreator.hold(ref, 'abc').value;  // cache key: (null, 'abc')
 profileCreator.read('abc');                 // one-shot read
 profileCreator.get('abc').value;            // (null, 'abc')
 profileCreator.get('abc', group: 'editor'); // (editor, 'abc')
@@ -241,32 +251,25 @@ async-factory case.
 
 A provider instance is created on first access and lives in the creator's cache.
 
-- **Strong readers** (`ProviderRef`: `NotifyScope.provider`, `ProviderStateMixin`,
-  `RouteNode`, a widget that passed itself as `ref`): the provider is kept alive
-  and rebuilt on change.
-- **Weak readers** (`Ref.weakRef()`, `WeakRef`, the element ref that
-  `creator.watch(context)` attaches, a default `get()` handle, one-shot
-  lookups): they are stored as `WeakReference` in `_weakRefs`, so they never keep
-  a provider alive.
-- **`Ref.tempRef()`**: registers nothing, so it can neither pin a provider nor
-  promote a weakly held object. It still counts as a read — see the timers below.
+- **Readers** (`Ref.weakRef()`, `WeakRef`, `ProviderRef`, `ElementRef`, a
+  `get()` handle): every one is stored as a `WeakReference` in `_weakRefs`, so
+  none of them pins a provider.
+- **`Ref.tempRef()`**: registers nothing. It still counts as a read — see the
+  timers below.
 
-The bookkeeping is split in two. `ProviderMixin` owns the dependents:
-`_strongRefs` is a `Set<Ref>`, `_weakRefs` is keyed by `Ref._cacheKey` and holds a
-`WeakReference<Ref>`, and `_weakRefFinalizer` drops the entry once that ref is
-collected. `_ProviderSlotMixin` owns the holder, which is always in exactly
-one state:
+`ProviderMixin` owns the dependents in one map: `_weakRefs` is keyed by
+`Ref._cacheKey` and holds a `WeakReference<Ref>`; `_weakRefFinalizer` drops the
+entry once that ref is collected. `_ProviderSlotMixin` owns the holder, which is
+always in exactly one state:
 
 | state | invariant | entered by |
 | --- | --- | --- |
-| `_Hold.none` | no object, slot still open | `_promote` of an object that was already collected |
-| `_Hold.strong` | `__instance` holds it, kept alive | `_create`, `_promote` |
+| `_Hold.none` | no object, slot still open | `_onWeakGone` (collected), `_demote` of an unweakable value |
+| `_Hold.strong` | `__instance` holds it, kept alive | `_create` / `_init` |
 | `_Hold.weak` | `_weak` holds it; only `_weakFinalizer` sees it dies | `_demote` |
 
-`isWeakRef` is decided by `_strongRefs.isEmpty` alone: weak readers, and the
-absence of readers, never make a provider strong. Every change of the dependent
-set funnels through `_syncHolder`, which runs two grace timers, both `afterDispose`
-(5s):
+Every change of the dependent set funnels through `_syncHolder`, which runs two
+grace timers, both `afterDispose` (5s):
 
 | timer | (re)started when | what it does |
 | --- | --- | --- |
@@ -275,17 +278,17 @@ set funnels through `_syncHolder`, which runs two grace timers, both `afterDispo
 
 Both countdowns restart from zero on every ref that comes in, a `tempRef` read
 included (`onTempRead`, the old `_stopTimer(); _startTimer();` pair): a grace
-window only expires `afterDispose` after the last read. A strong reader arriving
-during either window cancels it and calls `_promote()`, so the instance and its
-state survive any read gap inside the grace period.
+window only expires `afterDispose` after the last read. Once demoted to
+`_Hold.weak`, a read hands back the object from the weak slot while it is still
+reachable; if it was collected, the next read rebuilds it.
 
 A dependency change compares before it cascades. `markNeedsRecreate()` drops the
 object on the spot when no reader is registered at all (there is nobody to tell
 and the cache entry is stale, so the next read builds a fresh one); otherwise it
 rebuilds once and compares the result with the object that was on the slot: when
 the factory hands back the same object (`identical`) or an equal one (`==`), no
-dependent is notified. Both kinds of reader are notified — a weak reader cannot
-pin the provider, but a mounted element still has to rebuild on the new object.
+dependent is notified. Every reader is notified — a reader cannot pin the
+provider, but a mounted element still has to rebuild on the new object.
 A `ProviderBase` is never rebuilt — its instance carries the state, and a
 dependency change only re-runs `onReCreate` on it — so it never takes this
 shortcut and always notifies its readers; a factory that reads from a cache hits
@@ -312,36 +315,30 @@ it on every rebuild.
 
 ### Who owns a ref
 
-A ref's strength decides whether there is a lifetime to manage. `Ref` itself is
-abstract; build one with `Ref.weakRef()` or `Ref.strongRef()`.
+`Ref` itself is abstract; build one with `Ref.weakRef()` or `Ref.tempRef()`.
+Every ref is weak as a dependent: it never keeps a provider alive.
 
 | ref | created by | pins the provider | who closes it |
 | --- | --- | --- | --- |
 | `WeakRef` | `Ref.weakRef()` | no — stored as a `WeakReference` | nobody, the entry goes away with the ref |
-| `StrongRef` / `ProviderRef` | `Ref.strongRef()`, `ProviderStateMixin`, `NotifyScope.provider`, `RouteNode`, `ProviderContainer`, `ProviderBase.ref` | yes — the provider lives while it does | its owner, see below |
+| `ProviderRef` | `NotifyScope.provider`, `RouteNode`, `ProviderContainer` | no | its owner, see below |
+| `ElementRef` | `creator.watch(context)` | no | the element / its finalizer |
 
-Only strong refs need lifecycle handling, and every one of them already has an
-owner that closes it:
+`ProviderRef` still has a lifetime, but only for **refresh registration** and
+for telling a mounted element to rebuild; it does not pin the provider:
 
-- `ProviderStateMixin` → `State.dispose`;
 - `NotifyScope.provider` → the element's `unmount`;
 - `RouteNode` → `route.completed` (or `NRouter.clear`);
-- `ProviderContainer` → its `State.dispose`;
-- a provider's own `ref` (the `ProviderRefParams` handed to `ProviderBase`) →
-  the instance: `_childRef` is detached before a recreate and closed on dispose.
+- `ProviderContainer` → its `State.dispose`.
 
-So inside a provider, `Other.provider.watchRef(ref).value` is already correct: the edge
-follows this provider's lifetime and disappears with it, nothing extra to
-handle. Code that only needs to poke another provider once can pass
-`Ref.weakRef()` instead — the provider is not kept alive by it, and there is
-nothing to close afterwards.
+A `ProviderBase` instance does not get the factory's child ref. It does own a
+`holder` (`Ref.weakRef()`) for reading: `other.provider.hold(holder).value`
+records a weak edge, while `read()` is a pure lookup with no edge. The holder is
+closed with the instance; controller reactivity still comes from notifiers.
 
-Never hand a `StrongRef` you constructed yourself to a provider you don't own:
-nobody will close it, so the provider stays in `_strongRefs` and is never
-disposed. If you must let go of one, `StrongRef.dispose()` is the whole
-operation — it flips `isWeakRef` **and** calls `removeDependent` on everything it
-holds, so the provider can go back to a weak holder. Owners call exactly the
-same `dispose()` — there is no separate close path, and a second call is a
+A `Ref` you construct yourself is still yours to `dispose()`: that drops its
+dependency edges and tells the provider one reader is gone. Owners call exactly
+the same `dispose()` — there is no separate close path, and a second call is a
 no-op.
 
 ## 6. Refresh
@@ -374,26 +371,27 @@ parent, `clear()` and `close()` release the route's refs.
 
 ## 8. Gotchas
 
-- Notifiers read inside a provider factory are **not** tracked: the creation zone
-  only carries `CircularType`, not `NotifierMixin`. A provider therefore does not
-  rebuild when a notifier it read changes (see known issues).
+- Notifiers read inside a provider factory **are** tracked: the creation zone
+  carries the provider's `NotifierMixin`, so reading `AutoValueNotifier.value`
+  subscribes the provider and a change rebuilds it. Provider-to-provider edges
+  work through the factory's `ref` or a `ProviderBase.holder`; `read()` records
+  no edge, so use a notifier when a controller must react to a change.
 - `AList` / `AMap` mutate first and notify unconditionally — `addAll([])` or a
   no-op `sort()` still triggers rebuilds. That is deliberate: calling a mutator
   is also how an owner forces a refresh from the outside.
-- A strong ref you build yourself is yours to close; weak ones are not.
-  `ProviderStateMixin`, `NotifyScope.provider`, `RouteNode`,
-  `ProviderContainer` and `ProviderBase.ref` are closed by their owners (see
-  §5), so a provider calling `other.provider.watchRef(ref).value` needs no extra
-  handling. `WeakRef.refresh()` asserts: a weak handle keeps no providers to
-  refresh.
-- `get()` / `watchRef()` are lazy. They do not create anything until `.value`
+- A `Ref` you build yourself is still yours to `dispose()`; the ones created by
+  `NotifyScope.provider`, `RouteNode` and `ProviderContainer` are closed by
+  their owners (see §5). A provider no longer holds a ref, so it cannot lend one
+  to another provider; use a notifier as the shared source.
+- `get()` / `hold()` are lazy. They do not create anything until `.value`
   runs, which is where the old eager `get(ref)` differed: a bare
   `provider.get()` has no side effect at all.
 - `creator.value()` returns `null` while the instance is being created or after
   a failed creation; it never throws `LateInitializationError`.
 - `getError` / `value` look the instance up by `(group, key ?? params)`; pass the
   same `key` you read with.
-- `watch(context)` attaches a weak element ref: it reads, it does not subscribe
-  the widget. Use `ProviderStateMixin.ref` (or a `Cs` element) when a rebuild is
-  needed.
-- A `dispose()`d `Ref` is weak from then on and cannot be made strong again.
+- `watch(context)` attaches a weak `ElementRef`: the provider is not pinned, but
+  the element does rebuild when the provider changes. Reading a notifier in a
+  `Cs` builder is the other way to subscribe.
+- A `dispose()`d `Ref` is closed for good: it cannot be reattached to a
+  provider or reused as a reader.

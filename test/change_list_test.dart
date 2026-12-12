@@ -1,10 +1,9 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter_nop/change_notifier.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test('delegates list reads to the wrapped notifier value', () {
-    final list = AutoListenList<int>(ValueNotifier([1, 2, 3]));
+    final list = AutoListenList<int>(ValueNotifierRef([1, 2, 3]));
 
     expect(list.length, 3);
     expect(list.first, 1);
@@ -15,10 +14,11 @@ void main() {
   });
 
   test('list mutations update the value and notify listeners', () {
-    final notifier = ValueNotifier([1, 2, 3]);
+    final notifier = ValueNotifierRef([1, 2, 3]);
     final list = AutoListenList<int>(notifier);
     var notifications = 0;
-    notifier.addListener(() => notifications++);
+    final Ref ref = .providerRef(onChanged: () => notifications++);
+    list.hold(ref);
 
     list.add(4);
     list.insert(0, 0);
@@ -39,12 +39,13 @@ void main() {
   });
 
   test('does not notify when remove or clear changes nothing', () {
-    final notifier = ValueNotifier(<int>[]);
-    final list = AutoListenList<int>(notifier);
+    final notifier = ValueNotifierRef(<int>[]);
+    final list = AList(notifier);
     var notifications = 0;
-    notifier.addListener(() => notifications++);
+    final Ref ref = .providerRef(onChanged: () => notifications++);
+    list.hold(ref);
 
-    expect(list.remove(1), isFalse);
+    expect(list.value.remove(1), isFalse);
     list.clear();
 
     expect(notifications, 0);

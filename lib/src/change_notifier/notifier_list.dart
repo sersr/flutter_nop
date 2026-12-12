@@ -1,31 +1,26 @@
 import 'dart:math';
 
+import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 
 import 'notifier_scope.dart';
 
-import 'package:collection/collection.dart';
-
 typedef AList<E> = AutoListenList<E>;
 
-extension type AutoListenList<E>(ValueNotifier<List<E>> target)
-    implements ValueNotifier<List<E>> {
-  AutoListenList.val(List<E> list) : this(.new(list));
+extension type AutoListenList<E>(ValueListanableRefMixin<List<E>> target)
+    implements ValueListanableRefMixin<List<E>> {
+  AutoListenList.val(List<E> list) : this(ValueNotifierRef(list));
+  AutoListenList.notifier(ValueNotifier<List<E>> v)
+    : this(ValueNotifierRefDelegate(v));
 
   List<E> get _value => target.value;
 
   List<E> get value {
-    autoListen();
     return target.value;
   }
 
-  set value(List<E> newValue) {
-    target.value = newValue;
-  }
-
   void notify() {
-    // ignore: invalid_use_of_visible_for_testing_member, invalid_use_of_protected_member
-    target.notifyListeners();
+    target.markNeedsRecreate();
   }
 
   int get length => value.length;

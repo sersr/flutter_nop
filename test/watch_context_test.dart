@@ -13,7 +13,7 @@ void main() {
     var created = 0;
     final creator = InstanceCreator<Box, void>((ref) {
       created++;
-      return Box(AutoValueNotifier<int>(notifier).value);
+      return Box(ValueListenableRef<int>(notifier).value);
     });
 
     await tester.pumpWidget(
@@ -42,7 +42,7 @@ void main() {
     var created = 0;
     final creator = InstanceCreator<Box, void>((ref) {
       created++;
-      return Box(AutoValueNotifier<int>(notifier).value);
+      return Box(ValueListenableRef<int>(notifier).value);
     });
     final handle = creator.get();
 

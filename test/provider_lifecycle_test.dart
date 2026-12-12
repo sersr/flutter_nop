@@ -13,7 +13,7 @@ final created = <Box>[];
 final disposed = <Box>[];
 
 final class Box extends ProviderBase {
-  Box(super.ref) {
+  Box() {
     created.add(this);
   }
 
@@ -22,8 +22,7 @@ final class Box extends ProviderBase {
 }
 
 /// A fresh cache per case, so the creator's entries never leak between tests.
-InstanceCreator<Box, void> newBox() =>
-    InstanceCreator<Box, void>((ref) => Box(ref));
+InstanceCreator<Box, void> newBox() => InstanceCreator<Box, void>((ref) => Box());
 
 void main() {
   setUp(() {
@@ -74,8 +73,8 @@ void main() {
       final box = newBox();
       final ref = Ref.weakRef();
 
-      final a = box.watchRef(ref).value;
-      final b = box.watchRef(ref).value;
+      final a = box.hold(ref).value;
+      final b = box.hold(ref).value;
       expect(identical(a, b), isTrue);
       expect(created, hasLength(1));
 
@@ -87,12 +86,12 @@ void main() {
     fakeAsync((async) {
       final box = newBox();
       final ref = Ref.weakRef();
-      final a = box.watchRef(ref).value;
+      final a = box.hold(ref).value;
 
       async.elapse(const Duration(seconds: 6)); // 只剩弱引用 → 降级
       expect(disposed, isEmpty);
 
-      final b = box.watchRef(ref).value;
+      final b = box.hold(ref).value;
       expect(identical(a, b), isTrue);
       expect(created, hasLength(1));
 
@@ -100,15 +99,15 @@ void main() {
     });
   });
 
-  test('强引用接手弱持有的对象，并在其存活期间阻止关闭', () {
+  test('新的弱读者接手弱持有的对象，读者未释放就不关闭', () {
     fakeAsync((async) {
       final box = newBox();
       final weak = Ref.weakRef();
-      final a = box.watchRef(weak).value;
+      final a = box.hold(weak).value;
       async.elapse(const Duration(seconds: 6)); // 降级
 
-      final strong = Ref.strongRef();
-      final b = box.watchRef(strong).value;
+      final other = Ref.weakRef();
+      final b = box.hold(other).value;
       expect(identical(a, b), isTrue);
       expect(created, hasLength(1));
 
@@ -116,7 +115,7 @@ void main() {
       expect(disposed, isEmpty);
 
       // 还有弱读者: 只降级，不关闭
-      strong.dispose();
+      other.dispose();
       async.elapse(const Duration(seconds: 6));
       expect(disposed, isEmpty);
 
@@ -127,11 +126,11 @@ void main() {
     });
   });
 
-  test('有强依赖时 read 读不改动任何状态', () {
+  test('有弱读者时 read 不改动任何状态', () {
     fakeAsync((async) {
       final box = newBox();
-      final strong = Ref.strongRef();
-      final a = box.watchRef(strong).value;
+      final reader = Ref.weakRef();
+      final a = box.hold(reader).value;
 
       final b = box.read();
       expect(identical(a, b), isTrue);
@@ -139,7 +138,7 @@ void main() {
       async.elapse(const Duration(seconds: 30));
       expect(disposed, isEmpty);
 
-      strong.dispose();
+      reader.dispose();
       async.elapse(const Duration(seconds: 6));
       expect(disposed, [a]);
     });
@@ -148,8 +147,8 @@ void main() {
   test('关闭后旧的 handle 仍可读: 读回到 creator 重建', () {
     fakeAsync((async) {
       final box = newBox();
-      final ref = Ref.strongRef();
-      final handle = box.watchRef(ref);
+      final ref = Ref.weakRef();
+      final handle = box.hold(ref);
       final a = handle.value;
 
       ref.dispose();

@@ -2,27 +2,25 @@ part of 'notifier_scope.dart';
 
 /// The handle a provider keeps for one thing that reads it.
 ///
-/// When a provider is read, `ProviderInstance._mount` stores this handle in its
-/// `_strongRefs` / `_weakRefs`, and later pushes changes back through
-/// [markDirty]. [WeakRef] registers itself as a weak dependent and is never
-/// notified; [StrongRef] is the live one that keeps a local list and forwards
-/// changes. Build one with [Ref.weakRef] or [Ref.strongRef] — the class itself
-/// is not instantiable.
+/// When a provider is read, `ProviderInstance._mount` stores this handle as a
+/// weak dependent, and later pushes changes back through [markDirty]. Every
+/// ref is weak: it never pins a provider, it only lets the provider notify it
+/// while it is alive. Build one with [Ref.weakRef] or [Ref.tempRef] — the class
+/// itself is not instantiable.
 abstract class Ref with ChangeNotifier, ContextManager {
   new({this.debugLabel, this.isTempRef = false});
-  factory strongRef({String? debugLabel}) = StrongRef.new;
   factory weakRef({String? debugLabel}) = WeakRef.new;
+  factory providerRef({required VoidCallback onChanged, String? debugLabel}) =
+      ProviderRef._inner;
+
   factory tempRef({String? debugLabel}) = TempRef.new;
 
   final String? debugLabel;
 
   Object? debugInfo;
 
-  ProviderHandle<T> watch<T>(
-    ProviderHandle<T> handle, {
-    AlScopeManager? manager,
-  }) {
-    return .new(handle.provider, manager);
+  ProviderHandle<T> watch<T>(ProviderHandle<T> handle) {
+    return .new(handle.provider);
   }
 
   @override
@@ -42,10 +40,10 @@ abstract class Ref with ChangeNotifier, ContextManager {
     }
   }
 
-  /// `true` when this handle must never keep a provider alive.
+  /// `true` when this handle is weak by construction or has been closed.
   ///
-  /// Monotonic: it becomes `true` by construction ([alwaysWeakRef]) or through
-  /// [dispose], and never goes back to `false`.
+  /// Monotonic: it becomes `true` at construction ([WeakRef], [ElementRef]) or
+  /// through [dispose], and never goes back to `false`.
   @override
   bool get isWeakRef => _disposed;
 
@@ -54,12 +52,11 @@ abstract class Ref with ChangeNotifier, ContextManager {
 
   var _disposed = false;
 
-  /// Turns a strong handle into a weak one, dropping the edges it already holds.
+  /// Closes the handle and drops the edges it already holds.
   ///
-  /// Irreversible, and a no-op on a handle that is already demoted. Detaching
-  /// matters: [isWeakRef] only affects *future* reads, so a demoted ref left in
-  /// a provider's `_strongRefs` would be pinned by that set forever and the
-  /// provider could never fall back to a weak holder.
+  /// Irreversible, and a no-op on a handle that is already closed. Detaching
+  /// matters: the provider must learn that this reader is gone so it can fall
+  /// back to the normal weak path.
   @override
   void dispose() {
     if (_disposed) return;
@@ -76,7 +73,7 @@ abstract class Ref with ChangeNotifier, ContextManager {
   bool get hasProviders;
 
   /// Registers [provider] as something this ref reads.
-  void _dependOn(ProviderMixin provider) {}
+  void dependOn(RefListenerMixin provider) {}
 
   /// Drops every dependency edge but keeps the ref open.
   ///
@@ -90,22 +87,116 @@ abstract class Ref with ChangeNotifier, ContextManager {
   void refresh() {}
 }
 
+mixin RefListenerMixin {
+  bool get isClosed;
+
+  bool refIsValid(Ref ref);
+
+  void mount(Ref ref) {
+    if (isClosed) return;
+    if (!refIsValid(ref)) {
+      ref.dependOn(this);
+    }
+  }
+
+  /// Refs that read this provider, keyed by [Ref._cacheKey] and held through a
+  /// [WeakReference] so they can be collected. Entries are dropped by
+  /// [_weakRefFinalizer] once the ref dies.
+  final _weakRefs = <Object, WeakReference<Ref>>{};
+
+  late final _weakRefFinalizer = Finalizer<Object>(removeWeakDependent);
+
+  bool get hasDependents => _weakRefs.isNotEmpty;
+
+  bool get hasNoDependents => _weakRefs.isEmpty;
+
+  void addDependent(Ref ref) {
+    if (_weakRefs.containsKey(ref._cacheKey)) {
+      return;
+    }
+    _weakRefs[ref._cacheKey] = .new(ref);
+    _weakRefFinalizer.attach(ref, ref._cacheKey, detach: ref._cacheKey);
+    onDependentsChanged();
+  }
+
+  void removeDependent(Ref ref) {
+    final v = _weakRefs.remove(ref._cacheKey);
+    if (v != null) {
+      _weakRefFinalizer.detach(ref._cacheKey);
+      onDependentsChanged();
+    }
+  }
+
+  void removeWeakDependent(Object key) {
+    final v = _weakRefs.remove(key);
+    if (v != null) {
+      onDependentsChanged();
+    }
+  }
+
+  void markNeedsRecreate() {
+    // Nobody is registered: the cached object is stale and there is nobody to
+    // tell. The holder drops it now instead of waiting for the dispose timer,
+    // and the next read builds a fresh one — no dirty flag has to survive the
+    // gap between the two.
+    if (hasNoDependents) {
+      onNoDependents();
+      return;
+    }
+
+    // Rebuild now and compare with the object on the slot. A factory that reads
+    // from a cache hands back the same object (or an equal one), and then
+    // nothing downstream can observe a change: stop the cascade instead of
+    // rebuilding every dependent.
+    if (recreateUnchanged()) return;
+
+    // Every reader subscribes. A reader is released on its own schedule
+    // (collect, demote, dispose), so skipping it here would leave a live
+    // element on a stale object.
+    final refs = [
+      for (var e in _weakRefs.values)
+        if (e.target case final Ref ref) ref,
+    ];
+    for (var item in refs) {
+      item.markDirty();
+    }
+  }
+
+  /// Rebuilds once and reports whether the result is the same as the object
+  /// that was on the slot. Only an instance holder can compare; everything else
+  /// keeps notifying.
+  bool recreateUnchanged() => false;
+
+  void onDependentsChanged();
+
+  /// A dependency changed while no reader is registered. The holder may drop
+  /// the object right away; a factory that is still running owns the slot until
+  /// it returns.
+  void onNoDependents();
+
+  /// A [TempRef] read: nothing is registered, but it still counts as a ref
+  /// coming in, so the provider restarts its grace countdown.
+  void onTempRead();
+
+  void handleRefresh();
+}
+
 mixin RefProviderMixin on Ref {
   /// Providers this ref reads; mirrored in each provider's dependents.
   ///
-  /// A weak handle keeps this list too, so [refresh] works from either kind.
+  /// Every ref keeps this list, so [refresh] works from any kind.
   /// What makes it weak is only how the *provider* stores it.
-  final _providers = <ProviderMixin>{};
+  final _providers = <RefListenerMixin>{};
 
   @override
   bool get hasProviders => _providers.isNotEmpty;
 
   /// Registers [provider] as something this ref reads.
   @override
-  void _dependOn(ProviderMixin provider) {
+  void dependOn(RefListenerMixin provider) {
     if (_disposed) {
-      // A demoted handle has no lifetime left to walk the graph with: it shows
-      // up as a weak dependent on the provider side and nothing else.
+      // A disposed handle has no lifetime left to walk the graph with: it
+      // shows up as a weak dependent on the provider side and nothing else.
       provider.addDependent(this);
       return;
     }
@@ -155,9 +246,9 @@ mixin RefProviderMixin on Ref {
 /// Use it for readers with no lifetime to speak of (one-shot lookups): it shows
 /// up in `_weakRefs` only as a `WeakReference`, so it never keeps a
 /// provider alive, and the provider turns itself into a weak holder once no
-/// strong dependent is left.
+/// reader is left.
 ///
-/// It keeps the same `_providers` list a [StrongRef] does, so [refresh] works:
+/// It keeps the same `_providers` list every ref does, so [refresh] works:
 /// it reaches every provider this handle read, then lands in a no-op
 /// [markDirty] — a weak reader has no local rebuild to trigger.
 final class WeakRef extends Ref with RefProviderMixin {
@@ -203,18 +294,6 @@ final class ElementRef extends Ref with RefProviderMixin {
   }
 }
 
-/// A [Ref] that has a lifetime: it holds what it reads and reacts to changes.
-///
-/// Every dependency edge is stored twice, once here in [_providers] and once in
-/// the provider's dependents, so both sides can walk it. On a change the
-/// provider calls [markDirty]; on a close or a recreate this ref calls
-/// `removeDependent` so the provider learns it is no longer read.
-///
-/// It is strong from construction; it turns weak through [dispose].
-final class StrongRef extends Ref with RefProviderMixin {
-  new({super.debugLabel}) : super(isTempRef: false);
-}
-
 /// A [Ref] that reads once and registers nothing.
 ///
 /// It never becomes a dependent, so it can neither pin a provider nor promote a
@@ -227,7 +306,7 @@ final class TempRef extends Ref {
   bool get hasProviders => false;
 
   @override
-  void _dependOn(ProviderMixin<dynamic> provider) {
+  void dependOn(RefListenerMixin provider) {
     provider.onTempRead();
   }
 }
@@ -235,15 +314,17 @@ final class TempRef extends Ref {
 final class ProviderRefParams<P> extends ProviderRef {
   new _inner({required super.onChanged, required this.params}) : super._inner();
 
-  /// Typed parameters of this ref. `InstanceCreator` uses them as part of the
-  /// cache key, so two refs with different [params] never share an instance.
+  /// Typed parameters of this ref. `InstanceCreatorParams` uses them as part
+  /// of the cache key, so two refs with different [params] never share an
+  /// instance.
   final P params;
 }
 
-/// A [StrongRef] that belongs to a container: it registers itself to one
+/// A [Ref] that belongs to a container: it registers itself to one
 /// [ProviderContainerManager], which lets a container refresh reach every ref
-/// below it. [ProviderRefParams] adds the typed `params` used as a cache key.
-final class ProviderRef extends StrongRef with ProviderContainerMixin {
+/// below it.
+final class ProviderRef extends Ref
+    with RefProviderMixin, ProviderContainerMixin {
   new _inner({required this.onChanged, super.debugLabel}) : super();
 
   final VoidCallback onChanged;
@@ -251,9 +332,10 @@ final class ProviderRef extends StrongRef with ProviderContainerMixin {
   /// Binds this ref to the nearest container: the enclosing
   /// [ProviderContainer] scope, the router's global dependence, or
   /// [ProviderContainerManager.global].
-  void _resolveManager(BuildContext? context) {
+  void resolveManager(BuildContext? context) {
     if (_manager != null) return;
     if (isWeakRef) return;
+    if (_disposed) return;
 
     attachManager(ProviderContainerMixin.of(context));
   }
@@ -267,7 +349,15 @@ final class ProviderRef extends StrongRef with ProviderContainerMixin {
     } catch (_) {}
   }
 
-  /// Leaves the manager first, then disposes like [StrongRef.dispose].
+  void clearListeners() {
+    final list = List.of(_providers);
+    _providers.clear();
+    for (var item in list) {
+      item.removeDependent(this);
+    }
+  }
+
+  /// Leaves the manager first, then closes like [Ref.dispose].
   @override
   void dispose() {
     detachManager();
@@ -277,7 +367,7 @@ final class ProviderRef extends StrongRef with ProviderContainerMixin {
 
 /// Anything that can be attached to a [ProviderContainerManager].
 ///
-/// Owners ([NotifyScope.provider], [ProviderStateMixin]) and nested containers
+/// Owners ([NotifyScope.provider]) and nested containers
 /// (a [ProviderContainer] subtree, a [RouteNode]) register themselves here so a
 /// refresh can reach them, and leave again when they close.
 mixin ProviderContainerMixin {
@@ -334,7 +424,7 @@ final class ProviderContainerManager
   var _refreshing = false;
 
   /// Refreshes every registered ref first, then its own providers through
-  /// [StrongRef.refresh].
+  /// [RefProviderMixin.refresh].
   @override
   void refresh() {
     if (_refreshing) return;
@@ -352,7 +442,7 @@ final class ProviderContainerManager
   }
 
   /// A nested manager (a [ProviderContainer] subtree, a [RouteNode]) leaves its
-  /// parent first, then disposes like [StrongRef.dispose].
+  /// parent first, then disposes like [Ref.dispose].
   var _disposed = false;
   void dispose() {
     _disposed = true;

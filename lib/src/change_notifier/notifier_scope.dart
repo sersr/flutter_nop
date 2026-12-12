@@ -18,7 +18,7 @@ part 'route_node.dart';
 ///
 /// Three pieces work together:
 ///
-/// * notifiers — [AutoValueNotifier] / [AList] / [AMap] wrap a value and
+/// * notifiers — [ValueListenableRef] / [AList] / [AMap] wrap a value and
 ///   register themselves with whoever is building at the moment;
 /// * scopes — [NotifyScope] (`.cs`) runs its builder inside a zone, so every
 ///   notifier read there becomes a listener that triggers a rebuild;
@@ -27,180 +27,59 @@ part 'route_node.dart';
 ///   strong reads it anymore.
 ///
 /// See `doc/change_notifier.md` for the full guide and examples.
-typedef Cs = NotifyScope;
+
 typedef Ns = NotifyScope;
 
-typedef AV<T> = AutoValueNotifier<T>;
+typedef AV<T> = ValueNotifierRef<T>;
 
-/// Receives every notifier read inside [runScope].
-///
-/// A scope runs its builder through [runScope]; each notifier read calls
-/// [startListen], which registers this mixin's [markDirty] as a listener on the
-/// zone owner. Implementations either rebuild (`_ElementMixin`) or mark
-/// themselves dirty ([AlScope]).
-mixin NotifierMixin {
-  final _listenables = <Listenable>{};
+typedef VNR<T> = ValueListenableRef<T>;
 
-  /// Held by every zone this mixin builds, instead of the mixin itself: a zone
-  /// outlives its builder whenever a future, timer or subscription created in
-  /// it survives, and a strong zone value would keep the whole owner (provider
-  /// instance, element) alive until that async work ends.
-  late final WeakReference<NotifierMixin> _selfRef = WeakReference(this);
+mixin NotifierRefMixin on RefListenerMixin {
+  late final ProviderRef _childRef = ._inner(onChanged: markDirty);
 
-  bool get enabled;
-
-  void addListenerItem(Listenable listenable) {
-    if (!enabled) return;
-    if (_listenables.add(listenable)) {
-      listenable.addListener(markDirty);
-    }
-  }
-
-  void markDirty();
-
-  void _removeListenerItem(Listenable listenable) {
-    listenable.removeListener(markDirty);
-  }
-
-  void clear() {
-    _listenables.forEach(_removeListenerItem);
-    _listenables.clear();
-  }
-
-  T runScope<T>(T Function() builder) {
-    return runZoned(builder, zoneValues: {NotifierMixin: _selfRef});
-  }
-
-  Map<Object, Object> get zoneValues => {NotifierMixin: _selfRef};
-
-  static void startListen(Listenable listenable) {
-    if (_owner case var owner?) owner.addListenerItem(listenable);
-  }
-
-  static NotifierMixin? get _owner {
-    return switch (Zone.current[NotifierMixin]) {
-      WeakReference<NotifierMixin>(:final target) => target,
-      final NotifierMixin v => v,
-      _ => null,
-    };
-  }
-}
-
-/// Derived, memoized value computed from other notifiers.
-///
-/// [builder] runs inside [runScope], so it may read any notifier; a change
-/// schedules one microtask recomputation. `value` recomputes synchronously when
-/// the cache is stale. It is owned by the [AlScopeManager] it was mounted on
-/// (`.mount(this)` on a class that mixes it in), which disposes it together
-/// with that object.
-final class AlScope<T>
-    with ChangeNotifier, NotifierMixin, AlScopeMixin
-    implements ValueListenable<T> {
-  AlScope.val(this.builder, AlScopeManager? manager) {
-    initManger(manager);
-  }
-
-  var _isDirty = true;
-  @override
+  /// dirct
   void markDirty() {
-    if (_closed) return;
-    if (_isDirty) return;
-    _isDirty = true;
-
-    if (!hasListeners) {
-      _value = null;
-      return;
-    }
-
-    if (_scheduled) return;
-    _scheduled = true;
-    scheduleMicrotask(_scheduleTask);
+    markNeedsRecreate();
   }
 
-  var _scheduled = false;
-  void _scheduleTask() {
-    _scheduled = false;
-    if (!_isDirty) return;
-
-    if (!enabled) return;
-    _value = runScope<T>(builder);
-    _isDirty = false;
-    notifyListeners();
+  void notifyListeners() {
+    markNeedsRecreate();
   }
 
-  final T Function() builder;
-
-  T? _value;
-  @override
-  T get value {
-    autoListen();
-    if (_value case T v when !_isDirty) {
-      return v;
-    }
-
-    _isDirty = false;
-    return _value = runScope<T>(builder);
-  }
-
-  @override
   void dispose() {
-    close();
-    super.dispose();
-  }
-}
-
-mixin AlScopeMixin {
-  void initManger(AlScopeManager? manager) {
-    manager?._mountScope(this);
-    if (manager != null) {
-      _manager = .new(manager);
-      if (!identical(manager, AlScopeManager.global)) {
-        _finalizer.attach(manager, this, detach: this);
-      }
-    }
+    _closed = true;
+    _childRef.dispose();
   }
 
-  WeakReference<AlScopeManager>? _manager;
-
-  late final _finalizer = Finalizer(_onRemove);
-  void _onRemove(v) {
-    close();
-  }
+  @override
+  void handleRefresh() {}
 
   var _closed = false;
-  bool get closed => _closed;
 
-  void close() {
-    if (_closed) return;
-    _closed = true;
-    _finalizer.detach(this);
-    _manager?.target?._unmountScope(this);
+  @override
+  bool get isClosed => _closed;
+
+  @override
+  bool refIsValid(Ref ref) {
+    return !identical(ref, _childRef);
   }
 
-  bool get enabled => !_closed && _manager?.target?._disposed != true;
+  bool get notifierCanClose => _closed || (hasNoDependents);
+  @override
+  void onDependentsChanged() {}
 
-  void dispose();
+  @override
+  void onNoDependents() {}
+
+  @override
+  void onTempRead() {}
 }
 
-/// Async counterpart of [AlScope].
-///
-/// [value] is the last successful result, [valueAsync] a future that resolves
-/// it. Failures are retried after [retryDuration] and reported through the
-/// future returned by [valueAsync].
-final class AlScopeAsync<T>
-    with ChangeNotifier, NotifierMixin, AlScopeMixin
-    implements ValueListenable<T?> {
-  AlScopeAsync.val(
-    this.builder,
-    AlScopeManager? manager, {
-    this.retryDuration = const Duration(seconds: 30),
-  }) : assert(retryDuration >= .zero) {
-    initManger(manager);
-  }
-
-  final Duration retryDuration;
+mixin NotifierScopeRefMixin<T> on RefListenerMixin, NotifierRefMixin {
+  Duration get retryDuration;
 
   var _isDirty = true;
+
   @override
   void markDirty() {
     if (_closed) return;
@@ -210,7 +89,7 @@ final class AlScopeAsync<T>
     _nextTimer = null;
     _isError = false;
 
-    if (!hasListeners) {
+    if (!_childRef.hasProviders) {
       return;
     }
     _scheduleTask();
@@ -224,10 +103,11 @@ final class AlScopeAsync<T>
   }
 
   Completer<T>? _errorCompleter;
+  Object? _error;
 
   Future<T>? _errorFuture() {
     if (!_isError) return null;
-    if (!enabled) return null;
+    if (isClosed) return null;
 
     final timer = _nextTimer;
     if (timer == null || !timer.isActive) {
@@ -238,7 +118,7 @@ final class AlScopeAsync<T>
     if (_errorCompleter case var c?) {
       return c.future;
     }
-    final c = _errorCompleter = Completer<T>();
+    final c = _errorCompleter = Completer<T>.sync();
     return c.future;
   }
 
@@ -246,13 +126,14 @@ final class AlScopeAsync<T>
     if (_errorCompleter case var c? when !c.isCompleted) {
       c.complete(v);
     }
-
+    _error = null;
     _errorCompleter = null;
   }
 
   void _completeError(Object e, StackTrace s) {
     if (_errorCompleter case var c? when !c.isCompleted) {
       c.completeError(e, s);
+      _error = e;
     }
 
     _errorCompleter = null;
@@ -273,22 +154,43 @@ final class AlScopeAsync<T>
     scheduleMicrotask(_runTask);
   }
 
+  var _key = 0;
+
+  Object _newKey() {
+    _key += 1;
+    return _key;
+  }
+
   var _scheduled = false;
   void _runTask() async {
     _scheduled = false;
     if (!_isDirty) return;
 
-    if (!enabled) return;
+    if (isClosed) return;
+    createValue();
+  }
+
+  void createValue() async {
     final local = _newKey();
     _isError = false;
     _isDirty = false;
     try {
-      final value = await runScope<Future<T>>(builder);
+      final valueOrAsync = run();
+      assert(valueOrAsync is Future<T> || valueOrAsync is T, T);
+
+      T? value;
+      if (value case Future<T> v) {
+        value = await v;
+      } else if (valueOrAsync case T v) {
+        value = v;
+      }
+
       if (local == _key) {
         _value = value;
+        _error = null;
         _isDirty = false;
       }
-      _completeValue(_value ?? value);
+      _completeValue(_value ?? value as T);
       notifyListeners();
     } catch (e, s) {
       if (local == _key) {
@@ -299,13 +201,7 @@ final class AlScopeAsync<T>
     }
   }
 
-  final Future<T> Function() builder;
-
-  T? _value;
-
-  @override
   T? get value {
-    autoListen();
     if (_value case T v when !_isDirty) {
       return v;
     }
@@ -317,17 +213,34 @@ final class AlScopeAsync<T>
     return _value;
   }
 
-  var _key = 0;
-
-  Object _newKey() {
-    _key += 1;
-    return _key;
+  T? watch(BuildContext context) {
+    assert(context.mounted && context is Element, Log.w(context));
+    _childRef.attach(context, this);
+    return value;
   }
+
+  T? hold(Ref ref) {
+    mount(ref);
+    return value;
+  }
+
+  T? _value;
+
+  dynamic run();
+}
+
+class NotifierRefAsync<T>
+    with RefListenerMixin, NotifierRefMixin, NotifierScopeRefMixin<T> {
+  new(this.builder, {this.retryDuration = const .new(seconds: 5)});
+
+  final Future<T> Function(Ref ref) builder;
+
+  @override
+  final Duration retryDuration;
 
   Future<T>? _valueAsyncSingle;
 
   Future<T> get valueAsync {
-    autoListen();
     if (_value case T v when !_isDirty) {
       return Future.syncValue(v);
     }
@@ -344,11 +257,12 @@ final class AlScopeAsync<T>
     _isDirty = false;
     final local = _newKey();
 
-    return _valueAsyncSingle = runScope<Future<T>>(builder)
+    return _valueAsyncSingle = run()
       ..then((v) {
         _valueAsyncSingle = null;
         if (local == _key) {
           _value = v;
+          _error = null;
           _isDirty = false;
           _completeValue(v);
         }
@@ -362,100 +276,149 @@ final class AlScopeAsync<T>
   }
 
   @override
+  Future<T> run() {
+    return builder(_childRef);
+  }
+}
+
+class NotifierRef<T>
+    with RefListenerMixin, NotifierRefMixin, NotifierScopeRefMixin<T> {
+  new(this.builder, {this.retryDuration = const .new(seconds: 5)});
+
+  final T Function(Ref ref) builder;
+  @override
+  final Duration retryDuration;
+
+  @override
+  T get value {
+    final v = super.value;
+    if (_error case var error?) {
+      throw error;
+    }
+
+    return v as T;
+  }
+
+  @override
+  T watch(BuildContext context) {
+    return super.watch(context) as T;
+  }
+
+  @override
+  T hold(Ref ref) {
+    mount(ref);
+    return value;
+  }
+
+  @override
+  T run() {
+    return builder(_childRef);
+  }
+}
+
+class ValueListenableRef<T>
+    with RefListenerMixin, ValueListanableRefMixin<T>, NotifierRefMixin {
+  new _(this._parent) {
+    _listen();
+  }
+
+  factory ValueListenableRef(ValueListenable<T> parent) {
+    if (parent case ValueNotifier<T> parent) {
+      return ValueNotifierRefDelegate(parent);
+    }
+    return ._(parent);
+  }
+
+  void _listen() {
+    try {
+      _parent.addListener(notifyListeners);
+    } catch (e) {
+      if (noplogEnabled) {
+        nopLog.w(e);
+      }
+    }
+  }
+
+  final ValueListenable<T> _parent;
+  void refresh() {
+    notifyListeners();
+  }
+
+  @override
+  T get value => _parent.value;
+
+  @override
+  set value(T v) {
+    if (_parent case ValueNotifier<T> n) {
+      n.value = v;
+    }
+  }
+
+  @override
+  T watch(BuildContext context) {
+    _childRef.attach(context, this);
+    return _parent.value;
+  }
+
+  @override
   void dispose() {
-    close();
+    _parent.removeListener(notifyListeners);
     super.dispose();
   }
 }
 
-/// Owner of every [AlScope] / [AlScopeAsync] mounted to it.
-///
-/// The usual owner is the object that declares the scopes: mix this into a class
-/// and its fields mount `this`, so `disposeScope()` releases all of them at
-/// once.
-///
-/// ```dart
-/// final class FormController with AlScopeManager {
-///   final valid = false.val;
-///   final text = ''.val;
-///
-///   late final hint = () {
-///     if (valid.value) return '';
-///     return text.value;
-///   }.mount(this);
-/// }
-/// ```
-///
-/// [ProviderBase] already mixes it in, so `.mount(this)` inside a provider needs
-/// no extra declaration. [global] holds app-wide scopes; a scope built with a
-/// `null` manager registers with nothing, so nothing disposes it but you.
-mixin class AlScopeManager {
-  static final global = AlScopeManager();
+class ValueNotifierRefDelegate<T> extends ValueListenableRef<T> {
+  new(ValueNotifier<T> super.parent) : super._();
 
-  final _scopes = <AlScopeMixin>[];
-  void _unmountScope(AlScopeMixin alScope) {
-    _scopes.remove(alScope);
-  }
+  ValueNotifier<T> get parent => _parent as ValueNotifier<T>;
 
-  void _mountScope(AlScopeMixin alScope) {
-    assert(!_disposed, 'AlScopeManager is disposed: no scope can be mounted.');
-    if (_disposed) return;
-    if (_scopes.contains(alScope)) return;
-    _scopes.add(alScope);
-  }
-
-  void closeScope() {
-    final scopes = List.of(_scopes);
-    _scopes.clear();
-
-    for (var scope in scopes) {
-      scope.close();
-    }
-  }
-
-  var _disposed = false;
-  void disposeScope() {
-    _disposed = true;
-    closeScope();
+  @override
+  set value(T v) {
+    parent.value = v;
   }
 }
 
-/// A [ValueNotifier] whose `value` registers itself for auto listening.
-///
-/// Create it with `.val` / `.valN` / `.valInitNull`, or wrap an existing
-/// notifier with `.al`. It implements [ValueNotifier], so it can be used
-/// anywhere a notifier is expected.
-extension type AutoValueNotifier<T>(ValueNotifier<T> target)
-    implements ValueNotifier<T> {
-  factory AutoValueNotifier.val(T v) => .new(.new(v));
+mixin ValueListanableRefMixin<T> on RefListenerMixin {
+  T get value;
+  set value(T v) {}
 
-  T get value {
-    final v = target.value;
-    if (v case ValueNotifier v) {
-      v.autoListen();
-    } else {
-      target.autoListen();
-    }
-    return v;
+  T hold(Ref ref) {
+    mount(ref);
+    return value;
+  }
+
+  T watch(BuildContext context);
+}
+
+class ValueNotifierRef<T extends Object?>
+    with RefListenerMixin, ValueListanableRefMixin<T>, NotifierRefMixin {
+  new(this._value);
+
+  T _value;
+  @override
+  T get value => _value;
+
+  @override
+  set value(T v) {
+    if (_value == v) return;
+
+    _value = v;
+    markDirty();
+  }
+
+  @override
+  void markDirty() {
+    notifyListeners();
   }
 
   void refresh() {
-    // ignore: invalid_use_of_visible_for_testing_member,invalid_use_of_protected_member
     notifyListeners();
   }
-}
 
-extension type AutoValueListenable<T>(ValueListenable<T> target)
-    implements ValueListenable<T> {
-  T get value {
-    target.autoListen();
-    return target.value;
-  }
-}
-
-extension AutoListenableExt on Listenable {
-  void autoListen() {
-    NotifierMixin.startListen(this);
+  @override
+  T watch(BuildContext context) {
+    _childRef.attach(context, this);
+    return value;
   }
 }
 
@@ -475,14 +438,9 @@ typedef ProviderCallback = Widget Function(
 /// [NotifyScope.provider] also passes a [ProviderRef], so providers read in the
 /// builder stay alive for as long as this element does.
 class NotifyScope extends Widget {
-  const new(Widget Function() this.builder, {super.key, this.debugLabel});
+  const new(ProviderCallback this.builder, {super.key, this.debugLabel});
   const new context(WidgetBuilder this.builder, {super.key, this.debugLabel});
 
-  const new provider(
-    ProviderCallback this.builder, {
-    super.key,
-    this.debugLabel,
-  });
   final Function builder;
   final String? debugLabel;
 
@@ -490,34 +448,24 @@ class NotifyScope extends Widget {
   Element createElement() => AlChangeScopeElement(this);
 }
 
-class AlChangeScopeElement extends ComponentElement
-    with NotifierMixin, _ElementMixin {
+class AlChangeScopeElement extends ComponentElement with _ElementMixin {
   new(NotifyScope super.widget);
 
   @override
   NotifyScope get widget => (super.widget as NotifyScope);
-
-  @override
-  bool get ownerEnabled => builder is ProviderCallback;
 
   Function get builder => widget.builder;
 
   String? get debugLabel => widget.debugLabel;
   @override
   Widget build() {
-    return buildWith();
-  }
-
-  Widget buildWith() {
     switch (builder) {
       case WidgetBuilder builder:
-        return runScope(() => builder(this));
+        return builder(this);
       case ProviderCallback builder:
-        return runScope(() => builder(this, providerRef));
+        return builder(this, providerRef);
     }
-
-    assert(builder is Widget Function());
-    return runScope(builder as Widget Function());
+    throw StateError('');
   }
 
   @override
@@ -525,16 +473,12 @@ class AlChangeScopeElement extends ComponentElement
     super.update(newWidget);
     rebuild(force: true);
   }
-
-  @override
-  bool get enabled => mounted;
 }
 
-mixin _ElementMixin on Element, NotifierMixin {
+mixin _ElementMixin on Element {
   late final ProviderRef providerRef = ._inner(onChanged: markDirty);
   bool get ownerEnabled => false;
 
-  @override
   void markDirty() {
     markNeedsBuild();
   }
@@ -542,19 +486,18 @@ mixin _ElementMixin on Element, NotifierMixin {
   @override
   void mount(Element? parent, Object? newSlot) {
     super.mount(parent, newSlot);
-    if (ownerEnabled) providerRef._resolveManager(this);
+    if (ownerEnabled) providerRef.resolveManager(this);
   }
 
   @override
   void performRebuild() {
-    clear();
+    if (ownerEnabled) providerRef.clearListeners();
     super.performRebuild();
   }
 
   @override
   void unmount() {
     if (ownerEnabled) providerRef.dispose();
-    clear();
     super.unmount();
   }
 }
@@ -567,10 +510,11 @@ mixin _ElementMixin on Element, NotifierMixin {
 /// replacing it — [Ref.dispose] detaches the edge they just registered, which
 /// keeps the provider at one entry however often the value is read.
 mixin StrongNotifierMixin {
-  WeakRef? _ref;
+  Ref? _ref;
 
-  bool addStrong(WeakRef ref) {
-    if (_closed) {
+  bool get isClosed;
+  bool addStrong(Ref ref) {
+    if (isClosed) {
       ref.dispose();
       return false;
     }
@@ -583,11 +527,7 @@ mixin StrongNotifierMixin {
     return true;
   }
 
-  var _closed = false;
-
   void close() {
-    if (_closed) return;
-    _closed = true;
     _ref?.dispose();
     _ref = null;
   }
@@ -597,27 +537,14 @@ class StrongValueNotifier<T extends Object?> extends ValueNotifier<T>
     with StrongNotifierMixin {
   new(super._value);
 
+  var _closed = false;
+
+  @override
+  bool get isClosed => _closed;
   @override
   void dispose() {
     close();
+    _closed = true;
     super.dispose();
   }
-}
-
-abstract class AlStatefulWidget extends StatefulWidget {
-  const new({super.key});
-
-  @override
-  AlStatefulElement createElement() => .new(this);
-}
-
-class AlStatefulElement extends StatefulElement
-    with NotifierMixin, _ElementMixin {
-  new(AlStatefulWidget super.widget);
-
-  @override
-  Widget build() => runScope(super.build);
-
-  @override
-  bool get enabled => mounted;
 }

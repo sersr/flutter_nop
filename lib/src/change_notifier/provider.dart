@@ -2,138 +2,16 @@ part of 'notifier_scope.dart';
 
 /// Dependency bookkeeping shared by one provider instance.
 ///
-/// Two kinds of dependents: strong ([Ref]s that own a lifetime, e.g. a
-/// [ProviderRef]) and weak (one-shot readers, kept as [WeakReference] so they
-/// cannot pin
-/// the provider). [markNeedsRecreate] walks both so they rebuild in turn; a
-/// change of the set itself is reported through `onDependentsChanged`.
+/// There is only one kind of dependent: a weak reader, kept as a
+/// [WeakReference] so it never pins the provider. [markNeedsRecreate] walks
+/// them so they rebuild in turn; a change of the set itself is reported
+/// through `onDependentsChanged`.
 ///
 /// `T get value` and `T get(Ref ref)` are the read API.
-mixin ProviderMixin<T> {
-  /// Refs that own a lifetime: they are kept alive and notified on recreate.
-  final _strongRefs = <Ref>{};
-
-  /// Refs that must not pin the provider, keyed by [Ref._cacheKey] and held
-  /// through a [WeakReference] so they can be collected. Entries are dropped by
-  /// [_weakRefFinalizer] once the ref dies.
-  final _weakRefs = <Object, WeakReference<Ref>>{};
-
-  late final _weakRefFinalizer = Finalizer<Object>(removeWeakDependent);
-
-  bool get hasDependents => _strongRefs.isNotEmpty || _weakRefs.isNotEmpty;
-
-  bool get hasNoDependents => _strongRefs.isEmpty && _weakRefs.isEmpty;
-
+mixin ProviderMixin<T> on RefListenerMixin {
   T get value;
   T get(Ref ref);
 
-  /// `true` when this provider has no strong reference at all.
-  ///
-  /// Strength is decided by [_strongRefs] alone: weak dependents, and the
-  /// absence of any dependent, never make a provider strong. Whether a live
-  /// object is then held strongly, weakly or not at all is a separate decision,
-  /// kept in `_ProviderSlotMixin._hold`.
-  bool get isWeakRef => _strongRefs.isEmpty;
-
-  void addDependent(Ref ref) {
-    assertWeakDependents();
-    if (ref.isWeakRef) {
-      if (_weakRefs.containsKey(ref._cacheKey)) {
-        return;
-      }
-      _weakRefs[ref._cacheKey] = .new(ref);
-      _weakRefFinalizer.attach(ref, ref._cacheKey, detach: ref._cacheKey);
-      onDependentsChanged();
-      return;
-    }
-
-    if (_strongRefs.add(ref)) {
-      onDependentsChanged();
-    }
-  }
-
-  void removeDependent(Ref ref) {
-    assertWeakDependents();
-    if (_strongRefs.remove(ref)) {
-      onDependentsChanged();
-    } else {
-      final v = _weakRefs.remove(ref._cacheKey);
-      if (v != null) {
-        _weakRefFinalizer.detach(ref._cacheKey);
-        onDependentsChanged();
-      }
-    }
-  }
-
-  void removeWeakDependent(Object key) {
-    assertWeakDependents();
-    final v = _weakRefs.remove(key);
-    if (v != null) {
-      onDependentsChanged();
-    }
-  }
-
-  @pragma('vm:prefer-inline')
-  void assertWeakDependents() {
-    assert(() {
-      if (_weakRefs.isEmpty) return true;
-      return _weakRefs.values.every(
-        (e) => e.target == null || e.target!.isWeakRef,
-      );
-    }());
-  }
-
-  void markNeedsRecreate() {
-    assertWeakDependents();
-
-    // Nobody is registered: the cached object is stale and there is nobody to
-    // tell. The holder drops it now instead of waiting for the dispose timer,
-    // and the next read builds a fresh one — no dirty flag has to survive the
-    // gap between the two.
-    if (hasNoDependents) {
-      onNoDependents();
-      return;
-    }
-
-    // Rebuild now and compare with the object on the slot. A factory that reads
-    // from a cache hands back the same object (or an equal one), and then
-    // nothing downstream can observe a change: stop the cascade instead of
-    // rebuilding every dependent.
-    if (_recreateUnchanged()) return;
-
-    // Both kinds of reader subscribe; only the strong ones pin the provider.
-    // A weak reader is released on its own schedule (collect, demote, dispose),
-    // so skipping it here would leave a live element on a stale object.
-    final strong = List.of(_strongRefs);
-    final weak = [
-      for (var e in _weakRefs.values)
-        if (e.target case final Ref ref) ref,
-    ];
-    for (var item in strong) {
-      item.markDirty();
-    }
-    for (var item in weak) {
-      item.markDirty();
-    }
-  }
-
-  /// Rebuilds once and reports whether the result is the same as the object
-  /// that was on the slot. Only an instance holder can compare; everything else
-  /// keeps notifying.
-  bool _recreateUnchanged() => false;
-
-  void onDependentsChanged() {}
-
-  /// A dependency changed while no reader is registered. The holder may drop
-  /// the object right away; a factory that is still running owns the slot until
-  /// it returns.
-  void onNoDependents() {}
-
-  /// A [TempRef] read: nothing is registered, but it still counts as a ref
-  /// coming in, so the provider restarts its grace countdown.
-  void onTempRead() {}
-
-  void handleRefresh();
   void refresh() => handleRefresh();
 }
 
@@ -215,15 +93,6 @@ mixin _ProviderSlotMixin<T> on ProviderMixin<T> {
   void _syncHolder() {
     if (_closed) return;
 
-    if (!isWeakRef) {
-      // A strong dependent is back: keep the object and give up whatever the
-      // grace window would have done to it.
-      _cancelDemote();
-      if (_hold == _Hold.weak) _promote();
-      if (_hold != _Hold.none) _cancelDispose();
-      return;
-    }
-
     if (hasNoDependents) {
       _cancelDemote();
       // Nothing depends on an empty slot, so it closes right away; a held
@@ -236,7 +105,7 @@ mixin _ProviderSlotMixin<T> on ProviderMixin<T> {
       return;
     }
 
-    // Only weak readers left: hold it strongly for one more grace window, then
+    // Readers left: hold the object strongly for one more grace window, then
     // let it become collectable.
     _cancelDispose();
     if (_hold == _Hold.strong) _armDemote();
@@ -246,7 +115,7 @@ mixin _ProviderSlotMixin<T> on ProviderMixin<T> {
   void _demote() {
     _demoteTimer = null;
     _maybeLeaveGrace();
-    if (_closed || !isWeakRef) return;
+    if (_closed) return;
     if (__instance case final Object v) {
       if (!_weakable(v)) {
         // Strings, numbers, bools and records cannot be held weakly (neither
@@ -265,20 +134,6 @@ mixin _ProviderSlotMixin<T> on ProviderMixin<T> {
 
   static bool _weakable(Object v) =>
       v is! String && v is! num && v is! bool && v is! Record;
-
-  /// Takes the object back out of the weak slot. Nothing to take means it was
-  /// collected: the slot goes empty and the next read rebuilds.
-  void _promote() {
-    final target = _weak?.target;
-    _unbindWeak();
-    _weak = null;
-    if (target == null || target is! T) {
-      _hold = _Hold.none;
-      return;
-    }
-    __instance = target;
-    _hold = _Hold.strong;
-  }
 
   /// One finalizer per attach, closing over the generation it watches, so a
   /// late callback from an older object can prove itself stale and return.
@@ -379,30 +234,48 @@ mixin _ProviderSlotMixin<T> on ProviderMixin<T> {
   }
 }
 
+/// Base class for parameterized objects built by an [InstanceCreatorParams].
+///
+/// The [params] used as the cache key are also available here, so the object
+/// can read them without receiving a [Ref].
+///
+/// ```dart
+/// final class EditorController extends ProviderParamsBase<(int?, String?)> {
+///   EditorController(super.params);
+/// }
+/// ```
 abstract class ProviderParamsBase<P extends Object> extends ProviderBase {
-  new(ProviderRefParams<P> super.ref);
-  @override
-  ProviderRefParams<P> get ref => super.ref as ProviderRefParams<P>;
+  ProviderParamsBase(this.params);
+
+  final P params;
 }
 
 /// Base class for objects built by an [InstanceCreator].
 ///
-/// It keeps the [ref] that created it and receives the lifecycle hooks.
+/// A `ProviderBase` instance does not receive the factory's ref. The factory
+/// still gets one for provider-to-provider edges; methods read through
+/// [holder] (`provider.hold(holder).value`) or `provider.read()` when no edge
+/// is wanted. Notifiers read in the factory are tracked by [NotifierMixin].
 ///
 /// ```dart
 /// final class SettingController extends ProviderBase {
-///   SettingController(super.ref);
-///   static final provider = InstanceCreator(SettingController.new);
+///   SettingController();
+///   static final provider = InstanceCreator((ref) => SettingController());
 /// }
 /// ```
-abstract class ProviderBase with AlScopeManager, StrongNotifierMixin {
-  ProviderBase(this.ref);
+abstract class ProviderBase with StrongNotifierMixin {
+  ProviderBase();
+
+  /// A weak ref owned by this object, for reading other providers with
+  /// `hold(holder)`. It never pins them and is closed with the instance.
+  final holder = Ref.weakRef();
 
   _ProviderSlotMixin? _instance;
 
-  final Ref ref;
-
   bool get mounted => _instance != null && !_instance!._closed;
+
+  @override
+  bool get isClosed => !mounted;
 
   void onInit() {}
   void onReCreate() {}
@@ -501,7 +374,7 @@ class CreatorMixin<T, P> {
     try {
       instance._create();
     } catch (e) {
-      if(noplogEnabled) {
+      if (noplogEnabled) {
         nopLog.e(e);
       }
       // Drop the half-built instance on failure so the next access retries instead of
@@ -515,17 +388,15 @@ class CreatorMixin<T, P> {
   }
 }
 
-/// What `get()` / `watchRef()` hand back: the provider, plus the [ref] the read
+/// What `get()` / `hold()` hand back: the provider, plus the [ref] the read
 /// came through.
 ///
 /// [value] reads again through that ref, so a read here records the dependency;
 /// [dispose] closes the ref. It does not own the provider — the dependents and
 /// the holder slot do.
-final class ProviderHandle<T> with AlScopeMixin {
-  new(this.provider, AlScopeManager? manager, [Ref? ref])
-    : ref = ref ?? .weakRef() {
-    initManger(manager);
-  }
+final class ProviderHandle<T> {
+  new(this.provider, [Ref? ref]) : ref = ref ?? .weakRef();
+
   final ProviderMixin<T> Function() provider;
   final Ref ref;
 
@@ -549,10 +420,8 @@ final class ProviderHandle<T> with AlScopeMixin {
     ref.removeListener(listener);
   }
 
-  @override
   void dispose() {
     ref.dispose();
-    close();
   }
 }
 
@@ -560,16 +429,16 @@ final class ProviderHandle<T> with AlScopeMixin {
 ///
 /// ```dart
 /// final counter = InstanceCreator<Counter, void>((ref) => Counter());
-/// counter.watchRef(ref).value; // create or reuse
+/// counter.hold(ref).value; // create or reuse
 /// counter.refresh();   // re-run the hooks of the live instance
 /// ```
 ///
 /// `params` takes part in the cache key only while `key` is null.
 final class InstanceCreator<T, P extends Object?> extends CreatorMixin<T, P> {
-  new(T Function(ProviderRef ref) super.create);
+  new(T Function(ProviderRef ref) create) : super((ref) => create(ref));
 
-  ProviderHandle<T> get({Object? group, Object? key, AlScopeManager? manager}) {
-    return .new(() => _provider(group, null as P, key), manager);
+  ProviderHandle<T> get({Object? group, Object? key}) {
+    return .new(() => _provider(group, null as P, key));
   }
 
   T watch(BuildContext context, {Object? group, Object? key}) {
@@ -578,13 +447,8 @@ final class InstanceCreator<T, P extends Object?> extends CreatorMixin<T, P> {
     return _provider(group, null as P, key).get(ref);
   }
 
-  ProviderHandle<T> watchRef(
-    Ref ref, {
-    Object? group,
-    Object? key,
-    AlScopeManager? manager,
-  }) {
-    return .new(() => _provider(group, null as P, key), manager, ref);
+  ProviderHandle<T> hold(Ref ref, {Object? group, Object? key}) {
+    return .new(() => _provider(group, null as P, key), ref);
   }
 
   T read({Object? group, Object? key}) {
@@ -600,21 +464,19 @@ final class InstanceCreator<T, P extends Object?> extends CreatorMixin<T, P> {
 /// Provider factory with a required parameter, used as the default cache key.
 ///
 /// ```dart
-/// final user = InstanceCreatorParams<User, String>(User.new);
-/// user.watchRef(ref, 'abc').value; // cache key ('abc')
+/// final user = InstanceCreatorParams<User, String>(
+///   (ref) => User(ref.params),
+/// );
+/// user.hold(ref, 'abc').value; // cache key ('abc')
 /// user.refresh('abc');
 /// ```
 final class InstanceCreatorParams<T, P extends Object>
     extends CreatorMixin<T, P> {
-  new(super.create);
+  new(T Function(ProviderRefParams<P> ref) create)
+    : super((ref) => create(ref));
 
-  ProviderHandle<T> get(
-    P params, {
-    Object? group,
-    Object? key,
-    AlScopeManager? manager,
-  }) {
-    return .new(() => _provider(group, params, key), manager);
+  ProviderHandle<T> get(P params, {Object? group, Object? key}) {
+    return .new(() => _provider(group, params, key));
   }
 
   T watch(BuildContext context, P params, {Object? group, Object? key}) {
@@ -623,14 +485,8 @@ final class InstanceCreatorParams<T, P extends Object>
     return _provider(group, params, key).get(ref);
   }
 
-  ProviderHandle<T> watchRef(
-    Ref ref,
-    P params, {
-    Object? group,
-    Object? key,
-    AlScopeManager? manager,
-  }) {
-    return .new(() => _provider(group, params, key), manager, ref);
+  ProviderHandle<T> hold(Ref ref, P params, {Object? group, Object? key}) {
+    return .new(() => _provider(group, params, key), ref);
   }
 
   T read(P params, {Object? group, Object? key}) {
@@ -644,7 +500,7 @@ final class InstanceCreatorParams<T, P extends Object>
 }
 
 final class _ProviderInstance<T, P>
-    with ProviderMixin<T>, _ProviderSlotMixin<T>, NotifierMixin {
+    with RefListenerMixin, ProviderMixin<T>, _ProviderSlotMixin<T> {
   new _(this._creator, this.group, this.params, this.key);
 
   final CreatorMixin<T, P> _creator;
@@ -698,23 +554,23 @@ final class _ProviderInstance<T, P>
 
   @override
   T get(Ref ref) {
-    assert(!identical(ref, _childRef));
     if (_closed) {
       // Nothing holds this slot any more: hand the read to the creator so it
       // builds a fresh one under the same key instead of reviving this one.
       return _creator._provider(group, params, key).get(ref);
     }
 
-    _mount(ref);
+    mount(ref);
     return instance;
   }
 
-  void _mount(Ref ref) {
-    if (_closed) return;
-    if (!identical(ref, _childRef)) {
-      ref._dependOn(this);
-    }
+  @override
+  bool refIsValid(Ref ref) {
+    return !identical(ref, _childRef);
   }
+
+  @override
+  bool get isClosed => _closed;
 
   /// True while the factory runs. A recreate triggered from inside it (a
   /// dependency notifying its readers) must not re-enter the build.
@@ -743,7 +599,6 @@ final class _ProviderInstance<T, P>
     _gen += 1;
 
     _childRef._detachProviders();
-    clear();
     final wasCreating = _creating;
     _creating = true;
     try {
@@ -757,10 +612,6 @@ final class _ProviderInstance<T, P>
         // dispose nor the init hooks may run on it again.
         _hold = _Hold.strong;
       } else {
-        if (previous case AlScopeManager i when i is! ProviderBase) {
-          i.disposeScope();
-        }
-
         _init(instance);
       }
     } catch (e, s) {
@@ -787,7 +638,7 @@ final class _ProviderInstance<T, P>
     try {
       return runZoned(
         () => _creator._create(_childRef),
-        zoneValues: {CircularType._key: stack, ...zoneValues},
+        zoneValues: {CircularType._key: stack},
       );
     } catch (e) {
       if (noplogEnabled) {
@@ -841,7 +692,6 @@ final class _ProviderInstance<T, P>
     _hold = _Hold.none;
     _error = null;
     _errorStackTrace = null;
-    _strongRefs.clear();
     _weakRefs.clear();
 
     if (noplogEnabled) {
@@ -850,19 +700,11 @@ final class _ProviderInstance<T, P>
     if (instance case ProviderBase i) {
       i.close();
       i._disposeInner();
-      i.disposeScope();
-    } else if (instance case AlScopeManager i) {
-      i.disposeScope();
+      i.holder.dispose();
     }
 
-    clear();
     _childRef.dispose();
     _creator._onRemove(this);
-  }
-
-  @override
-  void markDirty() {
-    markNeedsRecreate();
   }
 
   /// Rebuilds right away and compares the result with the object that was on
@@ -873,7 +715,7 @@ final class _ProviderInstance<T, P>
   /// cases nothing downstream can observe a change, so the rebuild is swallowed
   /// and no reader is notified.
   @override
-  bool _recreateUnchanged() {
+  bool recreateUnchanged() {
     // A create triggered by a dependency notifying its readers must not
     // re-enter the build that is running.
     if (_creating) return false;
@@ -890,17 +732,14 @@ final class _ProviderInstance<T, P>
     }
 
     _create();
-    // No strong reader behind this rebuild: put the fresh object back on the
-    // normal weak path instead of leaving it pinned in a strong slot.
-    if (isWeakRef) _syncHolder();
+    // The rebuild leaves the object in the strong slot; hand it back to the
+    // normal weak path.
+    _syncHolder();
 
     final next = _peek;
     if (next == null) return false;
     return identical(previous, next) || previous == next;
   }
-
-  @override
-  bool get enabled =>  !_closed;
 
   @override
   String toString() {

@@ -1,22 +1,22 @@
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart';
 
 import '../../change_notifier.dart';
 
 typedef AMap<K, V> = AutoListenMap<K, V>;
 
-extension type AutoListenMap<K, V>(ValueNotifier<Map<K, V>> target)
-    implements ValueNotifier<Map<K, V>> {
-  AutoListenMap.val(Map<K, V> map) : this(.new(map));
+extension type AutoListenMap<K, V>(ValueListanableRefMixin<Map<K, V>> target)
+    implements ValueListanableRefMixin<Map<K, V>> {
+  AutoListenMap.val(Map<K, V> map) : this(ValueNotifierRef(map));
+  AutoListenMap.notifier(ValueNotifier<Map<K, V>> v)
+    : this(ValueNotifierRefDelegate(v));
 
   Map<K, V> get _value => target.value;
   Map<K, V> get value {
-    autoListen();
     return target.value;
   }
 
   void notify() {
-    // ignore: invalid_use_of_visible_for_testing_member, invalid_use_of_protected_member
-    target.notifyListeners();
+    target.markNeedsRecreate();
   }
 
   V? operator [](Object? key) {
