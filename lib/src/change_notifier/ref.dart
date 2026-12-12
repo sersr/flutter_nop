@@ -24,8 +24,8 @@ abstract class Ref with ChangeNotifier, ContextManager {
   }
 
   @override
-  ElementValue create(Element context) {
-    return .new(.new(context), this);
+  ElementValue create(Element element) {
+    return .new(.new(element), this);
   }
 
   /// Forwards a change to [onChanged]. Exceptions are logged instead of
@@ -94,7 +94,7 @@ mixin RefListenerMixin {
 
   void mount(Ref ref) {
     if (isClosed) return;
-    if (!refIsValid(ref)) {
+    if (refIsValid(ref)) {
       ref.dependOn(this);
     }
   }
@@ -299,7 +299,7 @@ final class ElementRef extends Ref with RefProviderMixin {
 /// It never becomes a dependent, so it can neither pin a provider nor promote a
 /// weakly held object. It still counts as a read: the provider restarts its
 /// grace countdown for it, so a provider kept alive only by `tempRef` reads is
-/// released one `afterDispose` after the last of them.
+/// released one `grace` after the last of them.
 final class TempRef extends Ref {
   new({super.debugLabel}) : super(isTempRef: true);
   @override
@@ -455,11 +455,6 @@ final class ProviderContainerManager
 
   /// One element, one weak ref that can rebuild it. A plain [Ref] never
   /// reaches the element, so a provider recreate would leave the widget stale.
-  @override
-  ElementValue create(Element context) {
-    final element = WeakReference(context);
-    return .new(element, ElementRef(element));
-  }
 
   /// The manager exposed by the nearest enclosing [ProviderContainer].
   static ProviderContainerManager? of(BuildContext? context) {
@@ -542,8 +537,9 @@ mixin ContextManager {
 
   bool get isWeakRef;
 
-  ElementValue create(Element context) {
-    return .new(.new(context), .weakRef());
+  ElementValue create(Element element) {
+    final weak = WeakReference(element);
+    return .new(weak, ElementRef(weak));
   }
 
   Ref attach(BuildContext context, Object debugObj) {

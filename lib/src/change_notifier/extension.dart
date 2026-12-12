@@ -3,27 +3,28 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../change_notifier.dart';
 
-/// Wraps a [ValueNotifier] so reading `value` registers for auto listening.
+/// Wraps a [ValueNotifier] in the node every reader shares.
 ///
-/// `.al` on an [AList] / [AMap] returns itself (see [AutoWrapListSelfExt] /
-/// [AutoWrapMapSelfExt]), so cached wrappers do not get double wrapped.
-extension AutoWrapExt<D extends Object?> on ValueNotifier<D> {
-  ValueNotifierRefDelegate<D> get al {
+/// `.al` returns the same node for the same notifier, so wrapping it again
+/// costs nothing and adds no listener.
+extension NsValueNotifierExt<T extends Object?> on ValueNotifier<T> {
+  ValueNotifierRefDelegate<T> get al {
+    return ValueListenableRef.of(this);
+  }
+}
+
+/// `.val` on any [ValueListenable]: the node listens to the source.
+extension NsValueListenableExt<T extends Object?> on ValueListenable<T> {
+  ValueListenableRef<T> get val {
     return .new(this);
   }
 }
 
-extension AutoWrapListenableExt<D extends Object?> on ValueListenable<D> {
-  ValueListenableRef<D> get val {
-    return .new(this);
-  }
-}
-
-/// Turns any value into a notifier: `0.val`, `''.val`, `list.val`.
+/// Turns any value into a node: `0.val`, `''.val`, `list.val`.
 ///
 /// [valN] and [valInitNull] both produce an `AV<T?>`; the former keeps `this` as
 /// the initial value, the latter starts at `null`.
-extension AutoListenNotifierExt<T extends Object?> on T {
+extension NsValueExt<T extends Object?> on T {
   AV<T> get val {
     return .new(this);
   }
@@ -39,50 +40,57 @@ extension AutoListenNotifierExt<T extends Object?> on T {
   }
 }
 
-extension AutoWrapLExt<D extends Object?> on ValueNotifier<List<D>> {
-  AList<D> get aList {
+/// `.aList` on a notifier that already holds a list.
+extension NsValueNotifierListExt<E> on ValueNotifier<List<E>> {
+  AList<E> get aList {
     return .notifier(this);
   }
 }
 
-extension AutoWrapLAExt<D extends Object?> on AV<List<D>> {
-  AList<D> get aList {
+/// `.aList` on a node that holds a list.
+extension NsListExt<E> on AV<List<E>> {
+  AList<E> get aList {
     return .new(this);
   }
 }
 
-extension AutoWrapMExt<K, V> on ValueNotifier<Map<K, V>> {
+/// `.aMap` on a notifier that already holds a map.
+extension NsValueNotifierMapExt<K, V> on ValueNotifier<Map<K, V>> {
   AMap<K, V> get aMap {
     return .notifier(this);
   }
 }
 
-extension AutoWrapMAExt<K, V> on AV<Map<K, V>> {
+/// `.aMap` on a node that holds a map.
+extension NsMapExt<K, V> on AV<Map<K, V>> {
   AMap<K, V> get aMap {
     return .new(this);
   }
 }
 
-extension CsContextProviderExt
-    on Widget Function(BuildContext context, ProviderRef ref) {
+/// `.ns` on a builder that also receives the [ProviderRef].
+extension NsBuilderExt on ProviderCallback {
   Ns get ns {
     return .new(this);
   }
 }
 
-extension CsContextExt on Widget Function(BuildContext context) {
+/// `.ns` on a plain builder.
+extension NsContextExt on WidgetBuilder {
   Ns get ns {
     return .context(this);
   }
 }
 
-extension NotifierRefExt<T> on T Function(Ref ref) {
+/// `.val` on a function of [Ref]: a node that recomputes what it reads.
+extension NsDerivedExt<T> on T Function(Ref ref) {
   NotifierRef<T> get val {
     return .new(this);
   }
 }
 
-extension AlScopeAsyncExt<T> on Future<T> Function(Ref ref) {
+/// `.val` on an async function of [Ref].
+extension NsDerivedAsyncExt<T> on Future<T> Function(Ref ref) {
   NotifierRefAsync<T> get val {
     return .new(this);
   }

@@ -5,13 +5,13 @@ import 'package:flutter/foundation.dart';
 
 import 'notifier_scope.dart';
 
-typedef AList<E> = AutoListenList<E>;
+typedef AList<E> = NotifierList<E>;
 
-extension type AutoListenList<E>(ValueListanableRefMixin<List<E>> target)
-    implements ValueListanableRefMixin<List<E>> {
-  AutoListenList.val(List<E> list) : this(ValueNotifierRef(list));
-  AutoListenList.notifier(ValueNotifier<List<E>> v)
-    : this(ValueNotifierRefDelegate(v));
+extension type NotifierList<E>(ValueListenableRefMixin<List<E>> target)
+    implements ValueListenableRefMixin<List<E>> {
+  NotifierList.val(List<E> list) : this(ValueNotifierRef(list));
+  NotifierList.notifier(ValueNotifier<List<E>> v)
+    : this(ValueListenableRef.of(v));
 
   List<E> get _value => target.value;
 
@@ -20,7 +20,7 @@ extension type AutoListenList<E>(ValueListanableRefMixin<List<E>> target)
   }
 
   void notify() {
-    target.markNeedsRecreate();
+    target.notifyListeners();
   }
 
   int get length => value.length;

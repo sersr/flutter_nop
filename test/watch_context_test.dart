@@ -8,12 +8,12 @@ final class Box {
 }
 
 void main() {
-  testWidgets('provider 读 AutoValueNotifier，值变化后重建并刷新元素', (tester) async {
+  testWidgets('provider 通过 hold(ref) 读 notifier，值变化后重建并刷新元素', (tester) async {
     final notifier = StrongValueNotifier(0);
     var created = 0;
     final creator = InstanceCreator<Box, void>((ref) {
       created++;
-      return Box(ValueListenableRef<int>(notifier).value);
+      return Box(ValueListenableRef<int>(notifier).hold(ref));
     });
 
     await tester.pumpWidget(
@@ -42,7 +42,7 @@ void main() {
     var created = 0;
     final creator = InstanceCreator<Box, void>((ref) {
       created++;
-      return Box(ValueListenableRef<int>(notifier).value);
+      return Box(ValueListenableRef<int>(notifier).hold(ref));
     });
     final handle = creator.get();
 

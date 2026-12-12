@@ -2,13 +2,13 @@ import 'package:flutter/foundation.dart';
 
 import '../../change_notifier.dart';
 
-typedef AMap<K, V> = AutoListenMap<K, V>;
+typedef AMap<K, V> = NotifierMap<K, V>;
 
-extension type AutoListenMap<K, V>(ValueListanableRefMixin<Map<K, V>> target)
-    implements ValueListanableRefMixin<Map<K, V>> {
-  AutoListenMap.val(Map<K, V> map) : this(ValueNotifierRef(map));
-  AutoListenMap.notifier(ValueNotifier<Map<K, V>> v)
-    : this(ValueNotifierRefDelegate(v));
+extension type NotifierMap<K, V>(ValueListenableRefMixin<Map<K, V>> target)
+    implements ValueListenableRefMixin<Map<K, V>> {
+  NotifierMap.val(Map<K, V> map) : this(ValueNotifierRef(map));
+  NotifierMap.notifier(ValueNotifier<Map<K, V>> v)
+    : this(ValueListenableRef.of(v));
 
   Map<K, V> get _value => target.value;
   Map<K, V> get value {
@@ -16,7 +16,7 @@ extension type AutoListenMap<K, V>(ValueListanableRefMixin<Map<K, V>> target)
   }
 
   void notify() {
-    target.markNeedsRecreate();
+    target.notifyListeners();
   }
 
   V? operator [](Object? key) {

@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test('delegates list reads to the wrapped notifier value', () {
-    final list = AutoListenList<int>(ValueNotifierRef([1, 2, 3]));
+    final list = NotifierList<int>(ValueNotifierRef([1, 2, 3]));
 
     expect(list.length, 3);
     expect(list.first, 1);
@@ -15,7 +15,7 @@ void main() {
 
   test('list mutations update the value and notify listeners', () {
     final notifier = ValueNotifierRef([1, 2, 3]);
-    final list = AutoListenList<int>(notifier);
+    final list = NotifierList<int>(notifier);
     var notifications = 0;
     final Ref ref = .providerRef(onChanged: () => notifications++);
     list.hold(ref);

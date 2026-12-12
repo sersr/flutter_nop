@@ -2,23 +2,19 @@ import 'package:flutter_nop/flutter_nop.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Every provider below reads [trigger] in its factory/constructor. That is the
-/// only dependency edge left: a provider no longer receives a ref, so notifier
-/// reads (tracked by [NotifierMixin]'s zone) are what mark it dirty.
-late ValueListanableRefMixin<int> trigger;
+/// only dependency edge left, and it is explicit: a provider no longer receives
+/// a ref, so a notifier read only marks it dirty when it goes through
+/// `hold(ref)` (or `hold(holder)` inside a [ProviderBase]).
+late ValueListenableRefMixin<int> trigger;
 
 var trackedDisposed = 0;
 
-/// A [ProviderBase] used to pin down the two rules that separate it from value
-/// objects: it is never replaced, and with no reader it is dropped on the spot.
+/// A [ProviderBase] used to pin down its two rules: it is replaced by a rebuild
+/// like a value object, and with no reader it is dropped on the spot.
 final class Tracked extends ProviderBase {
   Tracked() {
-    trigger.value;
+    trigger.hold(holder);
   }
-
-  static int recreated = 0;
-
-  @override
-  void onReCreate() => recreated++;
 
   @override
   void onDispose() => trackedDisposed++;
@@ -44,7 +40,7 @@ void main() {
   InstanceCreator<Object, void> newDerived() {
     return InstanceCreator<Object, void>((ref) {
       // The edge that makes the recreate cascade reach this provider.
-      trigger.value;
+      trigger.hold(ref);
       return equalByValue ? V(value) : cached;
     });
   }
@@ -101,9 +97,8 @@ void main() {
     expect(notified, 1);
   });
 
-  test('ProviderBase 只原地 onReCreate，实例不替换，且始终通知依赖', () {
+  test('ProviderBase 也重建：依赖变更换实例，旧的走 onDispose', () {
     final creator = InstanceCreator<Tracked, void>((ref) => Tracked());
-    Tracked.recreated = 0;
     trackedDisposed = 0;
     final ref = Ref.weakRef();
     var notified = 0;
@@ -112,20 +107,29 @@ void main() {
     final first = creator.hold(ref).value;
 
     trigger.value = 1;
-    expect(Tracked.recreated, 1);
-    expect(trackedDisposed, 0);
+    expect(trackedDisposed, 1);
     expect(notified, 1);
-    expect(identical(creator.hold(ref).value, first), isTrue);
+
+    final second = creator.hold(ref).value;
+    expect(identical(second, first), isFalse);
+    expect(first.mounted, isFalse);
+    expect(first.isClosed, isTrue);
+    expect(second.mounted, isTrue);
   });
 
   test('没有读者时依赖变更立刻释放，下次读重建', () {
     final creator = InstanceCreator<Tracked, void>((ref) => Tracked());
     trackedDisposed = 0;
-    final first = creator.read();
+    final ref = Ref.weakRef();
+    final first = creator.hold(ref).value;
     expect(first.mounted, isTrue);
 
-    // The dependency changed and nobody is registered: the object is dropped
-    // now, not after the dispose grace window.
+    // The last reader leaves: the slot only enters the grace window.
+    ref.dispose();
+    expect(trackedDisposed, 0);
+
+    // Now nobody is registered, so the dependency change drops the object at
+    // once instead of waiting for the dispose timer.
     trigger.value = 1;
     expect(trackedDisposed, 1);
     expect(first.mounted, isFalse);
@@ -136,7 +140,9 @@ void main() {
 
   test('provider 之间通过工厂 ref 建立依赖', () {
     final leafTrigger = ValueNotifierRef(0);
-    final leaf = InstanceCreator<int, void>((ref) => leafTrigger.value);
+    final leaf = InstanceCreator<int, void>(
+      (ref) => leafTrigger.hold(ref),
+    );
     final derived = InstanceCreator<int, void>(
       (ref) => leaf.hold(ref).value * 10,
     );

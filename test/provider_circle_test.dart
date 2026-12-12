@@ -35,7 +35,7 @@ void main() {
       expect(error != null, true);
       final list = error!.list;
       expect(list.length, 4);
-      expect(list.first.current, list.last.current);
+      expect(list.first.name, list.last.name);
     }
 
     nopLog.w(error);

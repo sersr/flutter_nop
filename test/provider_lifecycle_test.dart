@@ -46,7 +46,7 @@ void main() {
       async.elapse(const Duration(seconds: 4));
       expect(disposed, isEmpty);
 
-      // A full afterDispose after the last read.
+      // A full grace after the last read.
       async.elapse(const Duration(seconds: 2));
       expect(disposed, [a]);
     });
@@ -66,7 +66,7 @@ void main() {
     });
   });
 
-  // 旧实现在弱持有下每次读都会 __instance is! T 成立，从而新建一个对象再
+  // 旧实现在弱持有下每次读都会 _strongSlot is! T 成立，从而新建一个对象再
   // 把旧的弱引用返回给调用方。
   test('弱读复用同一对象，不会每次重建', () {
     fakeAsync((async) {
@@ -119,7 +119,7 @@ void main() {
       async.elapse(const Duration(seconds: 6));
       expect(disposed, isEmpty);
 
-      // 谁都不读了: 一个 afterDispose 之后关闭
+      // 谁都不读了: 一个 grace 之后关闭
       weak.dispose();
       async.elapse(const Duration(seconds: 6));
       expect(disposed, [a]);
