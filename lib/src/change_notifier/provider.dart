@@ -73,12 +73,12 @@ mixin _InstanceSlotMixin<T> on ProviderMixin<T> {
   ///
   /// It runs the same steps for both paths — detach the back-pointer, close
   /// the [StrongNotifierMixin] ref, run `onDispose`, then drop the read edges
-  /// the object kept through [ProviderBase.holder].
+  /// the object kept through [ProviderBase.ref].
   void _retire(ProviderBase instance) {
     instance._slot = null;
     instance.close();
     instance._disposeInner();
-    instance.holder.dispose();
+    instance.ref.dispose();
   }
 
   Duration get grace;
@@ -265,11 +265,11 @@ abstract class ProviderParamsBase<P extends Object> extends ProviderBase {
 
 /// Base class for objects built by an [InstanceCreator].
 ///
-/// A `ProviderBase` instance does not receive the factory's ref. The factory
-/// still gets one for provider-to-provider edges; methods read through
-/// [holder] (`provider.hold(holder)`, or `notifier.hold(holder)` for a notifier)
-/// or `provider.read()` when no edge is wanted. Every edge is explicit: reading
-/// `.value` directly subscribes to nothing.
+/// A `ProviderBase` instance does not receive the factory's ref: dependencies
+/// that should rebuild the provider are declared in the factory alone. Inside
+/// the instance, reads go through [ref] — a ref whose lifetime is the instance's
+/// own — or through `provider.read()` when no edge is wanted at all. Every edge
+/// is explicit: reading `.value` directly subscribes to nothing.
 ///
 /// ```dart
 /// final class SettingController extends ProviderBase {
@@ -280,17 +280,19 @@ abstract class ProviderParamsBase<P extends Object> extends ProviderBase {
 abstract class ProviderBase with StrongNotifierMixin {
   ProviderBase();
 
-  /// A ref owned by this object, for reading other providers and notifiers
-  /// with `hold(holder)`.
+  /// This instance's own ref: it lives exactly as long as the object does.
   ///
-  /// Reading through it records the normal weak edge. It is the only way this
-  /// object can be told that something it depends on changed, so it carries an
-  /// `onChanged` that marks the slot for recreation: the slot rebuilds its
-  /// object, and a rebuild hands back a new instance. It never pins anything
-  /// and is closed with the instance.
-  late final ProviderRef holder = ProviderRef._inner(onChanged: _markSelfDirty);
+  /// Reading through it (`provider.hold(ref)`, `notifier.hold(ref)`) records the
+  /// normal weak edge, so whatever it reads is kept alive for as long as this
+  /// instance is, and `ref.refresh()` reaches it. It carries no `onChanged`: an
+  /// upstream change never rebuilds this provider. Declare the dependencies that
+  /// should rebuild it in the factory instead, and own a
+  /// `Ref.providerRef(onChanged: ...)` when the instance only needs to react.
+  ///
+  /// It is detached and closed together with the instance.
+  late final ProviderRef ref = ProviderRef._inner(onChanged: _neverDirty);
 
-  void _markSelfDirty() => _slot?.markNeedsRecreate();
+  void _neverDirty() {}
 
   _InstanceSlotMixin? _slot;
 
@@ -345,7 +347,7 @@ class CreatorMixin<T, P> {
   CreatorMixin(this._factory);
 
   final T Function(ProviderRefParams<P> ref) _factory;
-  final _caches = <(Object? group, Object? params), _ProviderInstance<T, P>>{};
+  final _caches = <(Object? group, Object? params), _Slot<T, P>>{};
 
   (Object?, Object?) cacheKey(Object? group, Object? params, Object? key) {
     return (group, key ?? params);
@@ -356,11 +358,11 @@ class CreatorMixin<T, P> {
     // Values are unavailable while the instance is being created or after a failed
     // creation; return null instead of letting the late field throw
     // LateInitializationError.
-    if (instance == null || !instance._ready) return null;
+    if (instance == null || !instance.isReady) return null;
     return instance.value;
   }
 
-  void _onRemove(_ProviderInstance<T, P> single) {
+  void _onRemove(_Slot<T, P> single) {
     final key = cacheKey(single.group, single.params, single.key);
     // Only remove itself, so a delayed dispose can't delete a newer instance
     // created later under the same group.
@@ -373,14 +375,14 @@ class CreatorMixin<T, P> {
     return _caches[cacheKey(group, null, key)]?.error;
   }
 
-  _ProviderInstance<T, P> _slotFor(Object? group, P params, Object? key) {
+  _Slot<T, P> _slotFor(Object? group, P params, Object? key) {
     final gKey = cacheKey(group, params, key);
 
     final v = _caches[gKey];
     // A closed slot is never handed out; `_dispose` normally removes it first,
     // this is the belt to that suspender.
-    if (v != null && !v._closed) {
-      if (v._ready) return v;
+    if (v != null && !v.isClosed) {
+      if (v.isReady) return v;
 
       // Cached but not fully created yet: the creation path re-entered and asked for it again.
       if (Zone.current[CreationFrame._key] case List<CreationFrame> l
@@ -390,10 +392,14 @@ class CreatorMixin<T, P> {
       throw ProviderNotReadyError(v, gKey);
     }
 
-    final _ProviderInstance<T, P> instance = ._(this, group, params, key);
+    // A product that is a live node owns its change graph, so the slot must
+    // only cache it; rebuilding it would replace its identity on every change.
+    final _Slot<T, P> instance = _isNodeProduct<T>()
+        ? _NodeInstance<T, P>(this, group, params, key)
+        : _ProviderInstance<T, P>._(this, group, params, key);
     _caches[gKey] = instance;
     try {
-      instance._build();
+      instance.build();
     } catch (e) {
       if (noplogEnabled) {
         nopLog.e(e);
@@ -446,6 +452,8 @@ final class ProviderHandle<T> {
   }
 }
 
+typedef ProviderMixinCallback<T> = ProviderMixin<T> Function();
+
 /// Provider factory whose parameter is optional.
 ///
 /// ```dart
@@ -457,6 +465,18 @@ final class ProviderHandle<T> {
 /// `params` takes part in the cache key only while `key` is null.
 final class InstanceCreator<T, P extends Object?> extends CreatorMixin<T, P> {
   new(T Function(ProviderRef ref) create) : super((ref) => create(ref));
+
+  /// A factory that never touches the ref, for providers whose creation has no
+  /// dependency to declare.
+  ///
+  /// The provider then has no recreate edge at all: a change upstream never
+  /// rebuilds it. What the instance reads later goes through its own
+  /// [ProviderBase.ref] or `read()`.
+  ///
+  /// ```dart
+  /// final counter = InstanceCreator<Counter, void>.withoutRef(Counter.new);
+  /// ```
+  InstanceCreator.withoutRef(T Function() create) : super((_) => create());
 
   ProviderHandle<T> get({Object? group, Object? key}) {
     return .new(() => _slotFor(group, null as P, key));
@@ -470,6 +490,10 @@ final class InstanceCreator<T, P extends Object?> extends CreatorMixin<T, P> {
 
   ProviderHandle<T> hold(Ref ref, {Object? group, Object? key}) {
     return .new(() => _slotFor(group, null as P, key), ref);
+  }
+
+  ProviderMixinCallback<T> provider({Object? group, Object? key}) {
+    return () => _slotFor(group, null as P, key);
   }
 
   T read({Object? group, Object? key}) {
@@ -496,6 +520,15 @@ final class InstanceCreatorParams<T, P extends Object>
   new(T Function(ProviderRefParams<P> ref) create)
     : super((ref) => create(ref));
 
+  /// A factory that needs the params but not the ref: the params still pick the
+  /// cache key, while creation declares no dependency edge.
+  ///
+  /// ```dart
+  /// final user = InstanceCreatorParams<User, String>.withoutRef(User.new);
+  /// ```
+  InstanceCreatorParams.withoutRef(T Function(P params) create)
+    : super((ref) => create(ref.params));
+
   ProviderHandle<T> get(P params, {Object? group, Object? key}) {
     return .new(() => _slotFor(group, params, key));
   }
@@ -510,6 +543,10 @@ final class InstanceCreatorParams<T, P extends Object>
     return .new(() => _slotFor(group, params, key), ref);
   }
 
+  ProviderMixinCallback<T> provider(P params, {Object? group, Object? key}) {
+    return () => _slotFor(group, params, key);
+  }
+
   T read(P params, {Object? group, Object? key}) {
     final Ref ref = .tempRef();
     return _slotFor(group, params, key).get(ref);
@@ -520,17 +557,210 @@ final class InstanceCreatorParams<T, P extends Object>
   }
 }
 
-final class _ProviderInstance<T, P>
+/// Whether `T` is a live node, i.e. a [RefListenerMixin] subtype.
+///
+/// A type variable cannot be tested directly, so the covariance of `List` is
+/// used to ask the same question about the reified type: a `List<T>` may be
+/// handed to a `List<RefListenerMixin>` exactly when `T` is one.
+bool _isNodeProduct<T>() => <T>[] is List<RefListenerMixin>;
+
+/// What the creator cache keeps for one key.
+///
+/// Two kinds share this surface: a [_ProviderInstance], whose product is a
+/// value the slot rebuilds and hands to the weak path, and a [_NodeInstance],
+/// whose product is a live node the slot only caches.
+abstract class _Slot<T, P>
     with
         RefListenerMixin,
         RefNodeMixin<ProviderRefParams<P>>,
-        ProviderMixin<T>,
-        _InstanceSlotMixin<T> {
+        ProviderMixin<T> {
+  /// The creator's group, params and key, so the cache can remove a slot.
+  Object? get group;
+  P get params;
+  Object? get key;
+
+  /// A product is on the slot already.
+  bool get isReady;
+
+  /// The slot is closed; the creator builds a new one instead of reviving it.
+  @override
+  bool get isClosed;
+
+  /// The error the last build failed with, if it did.
+  Object? get error;
+
+  /// Runs the factory once. A value slot means "once per build", a node slot
+  /// means "exactly once".
+  void build();
+}
+
+/// Slot for a product that is itself a live node, i.e. a [RefListenerMixin].
+///
+/// A node owns its change graph: it recomputes itself and notifies the refs and
+/// elements watching it. So this slot never rebuilds the product — that would
+/// only replace its identity — and never demotes it to a weak reference. It
+/// keeps the same holding rule as a value slot otherwise: the node is pinned
+/// strongly while a ref is attached here, and dropped one grace window after the
+/// last one goes.
+final class _NodeInstance<T, P> extends _Slot<T, P> {
+  _NodeInstance(this._creator, this.group, this.params, this.key);
+
+  final CreatorMixin<T, P> _creator;
+
+  @override
+  final Object? group;
+
+  @override
+  final P params;
+
+  @override
+  final Object? key;
+
+  /// The same window a value slot gets before giving its object up.
+  static const _grace = Duration(seconds: 5);
+
+  T? _node;
+  Object? _error;
+  Timer? _closeTimer;
+  var _closed = false;
+
+  @override
+  bool get isReady => _node != null;
+
+  @override
+  bool get isClosed => _closed;
+
+  @override
+  Object? get error => _error;
+
+  @override
+  T get value {
+    _autoHold();
+    if (_node case final node?) return node;
+    return build();
+  }
+
+  /// Reads register like any provider: a ref on this slot is what keeps the
+  /// node strongly held. When the last one goes the node is released, and a
+  /// later read builds a fresh one from the same factory.
+  @override
+  T get(Ref ref) {
+    if (_closed) {
+      // The node was released; hand the read to the creator so it builds a new
+      // one under the same key instead of reviving this slot.
+      return _creator._slotFor(group, params, key).get(ref);
+    }
+    mount(ref);
+    return value;
+  }
+
+  /// The factory receives typed params, like a value provider does.
+  @override
+  ProviderRefParams<P> createChildRef() {
+    // Nothing can invalidate this slot, so a node held through the factory ref
+    // (`..hold(ref)`) stays inert instead of recreating the node on a change.
+    return ._inner(onChanged: _neverDirty, params: params);
+  }
+
+  void _neverDirty() {}
+
+  /// The difference from a value slot: a change never rebuilds the product. The
+  /// node recomputes itself and tells its own readers.
+  @override
+  void markNeedsRecreate() {}
+
+  @override
+  void onDependentsChanged() {
+    if (_closed) return;
+    if (hasDependents) {
+      _cancelClose();
+    } else {
+      // A slot that was just built has no dependents yet; the read that built
+      // it registers one right after, which cancels this countdown.
+      _armClose();
+    }
+  }
+
+  /// A one-shot read pins nothing, it only buys another grace window.
+  @override
+  void onTempRead() {
+    if (_closed || _node == null || !hasNoDependents) return;
+    _armClose();
+  }
+
+  void _armClose() {
+    _closeTimer?.cancel();
+    _closeTimer = Timer(_grace, _release);
+  }
+
+  void _cancelClose() {
+    _closeTimer?.cancel();
+    _closeTimer = null;
+  }
+
+  /// Drops the cache entry. The node is left alone: somebody outside the slot
+  /// may still hold it, and closing it here would break that holder silently.
+  void _release() {
+    if (_closed) return;
+    _closed = true;
+    _closeTimer = null;
+    _node = null;
+    _error = null;
+    if (noplogEnabled) {
+      nopLog.w('$T:[$hashCode] $P:[$params] dispose');
+    }
+    _creator._onRemove(this);
+  }
+
+  @override
+  void refresh() {
+    if (noplogEnabled) {
+      nopLog.w('$T is a node; refresh() is a no-op, refresh the node itself.');
+    }
+  }
+
+  @override
+  T build() {
+    if (_node case final node?) return node;
+    if (_closed) {
+      throw StateError(
+        '$this was released; read it through its creator to build a new one.',
+      );
+    }
+    try {
+      final node = _runCreatorFactory<T, P>(_creator, this, childRef);
+      _node = node;
+      _error = null;
+      return node;
+    } catch (e) {
+      _error = e;
+      rethrow;
+    } finally {
+      // The factory edges only fed the initial value; the node records what it
+      // depends on through its own ref.
+      childRef._detachProviders();
+    }
+  }
+
+  @override
+  String toString() {
+    return '$T:$hashCode';
+  }
+}
+
+final class _ProviderInstance<T, P> extends _Slot<T, P>
+    with _InstanceSlotMixin<T> {
   new _(this._creator, this.group, this.params, this.key);
 
   final CreatorMixin<T, P> _creator;
+
+  @override
   final Object? group;
+
+  @override
   final P params;
+
+  @override
   final Object? key;
 
   /// The factory receives typed params, so the node's own ref carries them.
@@ -545,8 +775,13 @@ final class _ProviderInstance<T, P>
   @override
   Duration grace = .new(seconds: 5);
 
+  /// The value, building one when the slot is empty, and subscribing whatever
+  /// scope is reading right now the way `hold(ref)` would.
   @override
-  T get value => instance;
+  T get value {
+    _autoHold();
+    return instance;
+  }
 
   /// The instance, building one when the slot is empty.
   ///
@@ -574,6 +809,7 @@ final class _ProviderInstance<T, P>
     return _peek;
   }
 
+  @override
   Object? get error => _error;
   StackTrace? get errorStackTrace => _errorStackTrace;
   bool get hasError => _error != null;
@@ -587,11 +823,18 @@ final class _ProviderInstance<T, P>
     }
 
     mount(ref);
+    _autoHold();
     return instance;
   }
 
   @override
   bool get isClosed => _closed;
+
+  @override
+  bool get isReady => _ready;
+
+  @override
+  void build() => _build();
 
   /// True while the factory runs. A recreate triggered from inside it (a
   /// dependency notifying its readers) must not re-enter the build.
@@ -627,7 +870,7 @@ final class _ProviderInstance<T, P>
         _hold = _Hold.strong;
       } else {
         // Whatever was on the slot is being replaced for good; a [ProviderBase]
-        // carries hooks and a `holder`, so it has to be closed properly.
+        // carries hooks and its own ref, so it has to be closed properly.
         if (previous is ProviderBase) _retire(previous);
         _init(instance);
       }
@@ -640,32 +883,7 @@ final class _ProviderInstance<T, P>
     }
   }
 
-  T _runFactory() {
-    final stack =
-        Zone.current[CreationFrame._key] as List<CreationFrame>? ??
-        <CreationFrame>[];
-    final current = CreationFrame(this, StackTrace.current);
-
-    if (stack.any((e) => identical(e.provider, this))) {
-      throw CircularDependencyError([...stack, current]);
-    }
-
-    stack.add(current);
-
-    try {
-      return runZoned(
-        () => _creator._factory(childRef),
-        zoneValues: {CreationFrame._key: stack},
-      );
-    } catch (e) {
-      if (noplogEnabled) {
-        nopLog.e(e);
-      }
-      rethrow;
-    } finally {
-      if (identical(stack.last, current)) stack.removeLast();
-    }
-  }
+  T _runFactory() => _runCreatorFactory<T, P>(_creator, this, childRef);
 
   @override
   void onDependentsChanged() => _syncSlot();
@@ -749,6 +967,44 @@ final class _ProviderInstance<T, P>
   @override
   String toString() {
     return '$T:$hashCode';
+  }
+}
+
+/// Runs a creator factory inside the creation zone and the read scope.
+///
+/// Shared by both slot kinds: the [CreationFrame] stack is what turns a
+/// provider that asks for itself into [CircularDependencyError], and the pushed
+/// reader is what makes `.value` inside a factory record the same edge
+/// `hold(ref)` would.
+T _runCreatorFactory<T, P>(
+  CreatorMixin<T, P> creator,
+  RefListenerMixin owner,
+  ProviderRefParams<P> ref,
+) {
+  final stack =
+      Zone.current[CreationFrame._key] as List<CreationFrame>? ??
+      <CreationFrame>[];
+  final current = CreationFrame(owner, StackTrace.current);
+
+  if (stack.any((e) => identical(e.provider, owner))) {
+    throw CircularDependencyError([...stack, current]);
+  }
+
+  stack.add(current);
+  _readers.add(ref);
+  try {
+    return runZoned(
+      () => creator._factory(ref),
+      zoneValues: {CreationFrame._key: stack},
+    );
+  } catch (e) {
+    if (noplogEnabled) {
+      nopLog.e(e);
+    }
+    rethrow;
+  } finally {
+    _readers.removeLast();
+    if (identical(stack.last, current)) stack.removeLast();
   }
 }
 

@@ -87,6 +87,19 @@ abstract class Ref with ChangeNotifier, ContextManager {
   void refresh() {}
 }
 
+/// Refs that are reading right now, innermost last.
+///
+/// A scope is pushed for the duration of one synchronous callback — an element
+/// build, a node recompute, or a provider factory — and popped when it returns.
+/// `.value` inside that window subscribes to the scope, the way `hold(ref)`
+/// would. Everything is a stack of plain objects on purpose: no zone, so an
+/// exception or an early return cannot leave a reader behind as long as the
+/// pusher pops in `finally`.
+final _readers = <Ref>[];
+
+/// The scope a `.value` read should subscribe to, `null` for a plain read.
+Ref? get _currentReader => _readers.isEmpty ? null : _readers.last;
+
 mixin RefListenerMixin {
   bool get isClosed;
 
@@ -97,6 +110,15 @@ mixin RefListenerMixin {
     if (refIsValid(ref)) {
       ref.dependOn(this);
     }
+  }
+
+  /// Subscribes the scope reading right now, so a plain `.value` inside a
+  /// build, a factory or a node recompute behaves like `hold(ref)`.
+  ///
+  /// Outside any scope ([_currentReader] is null) it does nothing: a top-level
+  /// read stays inert.
+  void _autoHold() {
+    if (_currentReader case final ref?) mount(ref);
   }
 
   /// Refs that read this provider, keyed by [Ref._cacheKey] and held through a
@@ -573,12 +595,17 @@ mixin ContextManager {
   }
 
   void update() {
-    final list = _weakRefs.entries;
-    for (var item in list) {
-      final key = item.key;
-      final element = item.value.element.target;
+    // Snapshot the keys: dropping a dead entry below mutates the map, and a
+    // listener may attach (`putIfAbsent`) or drop an element while the walk is
+    // still running. Both would invalidate a live iterator.
+    for (final key in _weakRefs.keys.toList()) {
+      final value = _weakRefs[key];
+      if (value == null) continue;
+
+      final element = value.element.target;
       if (element == null || !element.mounted) {
         _weakRefs.remove(key);
+        _finalizer.detach(key);
         continue;
       }
 

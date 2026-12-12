@@ -16,13 +16,16 @@ part 'route_node.dart';
 
 /// Reactive state + dependency graph for Flutter, built on [ValueNotifier].
 ///
-/// Three pieces work together, and every edge between them is explicit:
+/// Three pieces work together:
 ///
 /// * nodes — [ValueListenableRef] / [AList] / [AMap] / [NotifierRef] wrap a
-///   value and hold the refs that read them; a read only registers when it goes
-///   through [ValueListenableRefMixin.hold] or [ValueListenableRefMixin.watch];
-/// * scopes — [NotifyScope] (`.ns`) owns an element and a [ProviderRef], so a
-///   builder that reads through that ref is rebuilt when the source changes;
+///   value and hold the refs that read them. `.value` subscribes whoever is
+///   reading right now, and `hold(ref)` / `watch(context)` name the reader when
+///   the code runs outside a scope;
+/// * scopes — [NotifyScope] (`.ns`) owns an element and a [ProviderRef] that is
+///   pushed for the duration of the build, so a plain `.value` inside it
+///   subscribes the element. A node recompute and a provider factory push their
+///   own ref the same way: one stack of readers, never a zone;
 /// * providers — [InstanceCreator] lazily builds and caches an object, records
 ///   the read edges of its factory, and disposes it once nothing reads it.
 ///
@@ -215,6 +218,21 @@ mixin NotifierScopeRefMixin<T> on RefListenerMixin, NotifierRefMixin {
   }
 
   var _scheduled = false;
+
+  /// Runs the builder with this node's own ref as the current reader, so a
+  /// `.value` inside it records the same edge `hold(ref)` would.
+  ///
+  /// Only the synchronous part of the builder is covered: reads after an
+  /// `await` happen outside the scope and do not subscribe.
+  dynamic _runScoped() {
+    _readers.add(childRef);
+    try {
+      return run();
+    } finally {
+      _readers.removeLast();
+    }
+  }
+
   void _recompute() async {
     _scheduled = false;
     if (!_isDirty) return;
@@ -228,7 +246,7 @@ mixin NotifierScopeRefMixin<T> on RefListenerMixin, NotifierRefMixin {
     _isError = false;
     _isDirty = false;
     try {
-      final valueOrAsync = run();
+      final valueOrAsync = _runScoped();
       assert(valueOrAsync is Future<T> || valueOrAsync is T, T);
 
       T? value;
@@ -267,7 +285,7 @@ mixin NotifierScopeRefMixin<T> on RefListenerMixin, NotifierRefMixin {
     _retryTimer?.cancel();
     _retryTimer = null;
     try {
-      final value = run() as T;
+      final value = _runScoped() as T;
       if (gen == _generation) {
         _value = value;
         _error = null;
@@ -286,6 +304,11 @@ mixin NotifierScopeRefMixin<T> on RefListenerMixin, NotifierRefMixin {
   }
 
   T? get value {
+    _autoHold();
+    return _peek;
+  }
+
+  T? get _peek {
     if (_value case T v when !_isDirty) {
       return v;
     }
@@ -300,12 +323,12 @@ mixin NotifierScopeRefMixin<T> on RefListenerMixin, NotifierRefMixin {
   T? watch(BuildContext context) {
     assert(context.mounted && context is Element, Log.w(context));
     childRef.attach(context, this);
-    return value;
+    return _peek;
   }
 
   T? hold(Ref ref) {
     mount(ref);
-    return value;
+    return _peek;
   }
 
   T? _value;
@@ -329,6 +352,11 @@ class NotifierRefAsync<T>
   Future<T>? _pending;
 
   Future<T> get valueAsync {
+    _autoHold();
+    return _readAsync();
+  }
+
+  Future<T> _readAsync() {
     if (_value case T v when !_isDirty) {
       return Future.syncValue(v);
     }
@@ -345,7 +373,8 @@ class NotifierRefAsync<T>
     _isDirty = false;
     final gen = _nextGeneration();
 
-    return _pending = run()
+    final call = _runScoped() as Future<T>;
+    return _pending = call
       ..then<void>((v) {
         if (gen == _generation) {
           _pending = null;
@@ -386,6 +415,11 @@ class NotifierRef<T>
 
   @override
   T get value {
+    _autoHold();
+    return _readNow();
+  }
+
+  T _readNow() {
     if (_error case var error?) {
       throw error;
     }
@@ -393,20 +427,20 @@ class NotifierRef<T>
     // cast. A microtask that was already scheduled finds `_isDirty` cleared and
     // returns without doing the work twice.
     if (_isDirty) return _computeSync();
-    return super.value as T;
+    return _peek as T;
   }
 
   @override
   T watch(BuildContext context) {
     assert(context.mounted && context is Element, Log.w(context));
     childRef.attach(context, this);
-    return value;
+    return _readNow();
   }
 
   @override
   T hold(Ref ref) {
     mount(ref);
-    return value;
+    return _readNow();
   }
 
   @override
@@ -466,7 +500,10 @@ class ValueListenableRef<T>
   }
 
   @override
-  T get value => _parent.value;
+  T get value {
+    _autoHold();
+    return _parent.value;
+  }
 
   @override
   set value(T v) {
@@ -478,6 +515,12 @@ class ValueListenableRef<T>
   @override
   T watch(BuildContext context) {
     childRef.attach(context, this);
+    return _parent.value;
+  }
+
+  @override
+  T hold(Ref ref) {
+    mount(ref);
     return _parent.value;
   }
 
@@ -503,10 +546,9 @@ mixin ValueListenableRefMixin<T> on RefListenerMixin, NotifierRefMixin {
   T get value;
   set value(T v) {}
 
-  T hold(Ref ref) {
-    mount(ref);
-    return value;
-  }
+  /// Reads the value and records an edge to [ref], ignoring the scope that is
+  /// reading right now.
+  T hold(Ref ref);
 
   /// Publish a new value: watched elements first, then the dependents.
   void notify() => notifyListeners();
@@ -524,7 +566,10 @@ class ValueNotifierRef<T extends Object?>
 
   T _value;
   @override
-  T get value => _value;
+  T get value {
+    _autoHold();
+    return _value;
+  }
 
   @override
   set value(T v) {
@@ -541,7 +586,13 @@ class ValueNotifierRef<T extends Object?>
   @override
   T watch(BuildContext context) {
     childRef.attach(context, this);
-    return value;
+    return _value;
+  }
+
+  @override
+  T hold(Ref ref) {
+    mount(ref);
+    return _value;
   }
 }
 
@@ -564,6 +615,13 @@ class NotifyScope extends Widget {
   const new(ProviderCallback this.builder, {super.key, this.debugLabel});
   const new context(WidgetBuilder this.builder, {super.key, this.debugLabel});
 
+  /// A builder that takes nothing: the element still pushes its ref, so a
+  /// plain `.value` read inside subscribes this element.
+  const new plain(Widget Function() this.builder, {
+    super.key,
+    this.debugLabel,
+  });
+
   final Function builder;
   final String? debugLabel;
 
@@ -579,19 +637,31 @@ class NotifyScopeElement extends ComponentElement with _NotifyScopeElementMixin 
 
   Function get builder => widget.builder;
 
-  @override
-  bool get ownerEnabled => builder is ProviderCallback;
-
   String? get debugLabel => widget.debugLabel;
   @override
   Widget build() {
-    switch (builder) {
-      case WidgetBuilder builder:
-        return builder(this);
-      case ProviderCallback builder:
-        return builder(this, providerRef);
+    // The builder reads nodes: while it runs, this element is the reader every
+    // `.value` subscribes to. Pushed and popped synchronously, so an exception
+    // in the builder cannot leave the scope behind.
+    final ref = providerRef;
+    _readers.add(ref);
+    try {
+      switch (builder) {
+        case WidgetBuilder builder:
+          return builder(this);
+        case ProviderCallback builder:
+          return builder(this, ref);
+        case Widget Function() builder:
+          return builder();
+      }
+      throw StateError(
+        'NotifyScope: unsupported builder ${builder.runtimeType}. '
+        'Expected Widget Function(), Widget Function(BuildContext) '
+        'or Widget Function(BuildContext, ProviderRef).',
+      );
+    } finally {
+      _readers.removeLast();
     }
-    throw StateError('');
   }
 
   @override
@@ -604,10 +674,7 @@ class NotifyScopeElement extends ComponentElement with _NotifyScopeElementMixin 
 mixin _NotifyScopeElementMixin on Element {
   late final ProviderRef providerRef = ._inner(onChanged: markDirty);
 
-  /// Only a builder that receives the ref can hand it to a provider, so only
-  /// that shape pays for manager registration and per-build edge cleanup.
-  bool get ownerEnabled;
-
+  /// Rebuilds this element when something it reads changes.
   void markDirty() {
     markNeedsBuild();
   }
@@ -615,7 +682,7 @@ mixin _NotifyScopeElementMixin on Element {
   @override
   void mount(Element? parent, Object? newSlot) {
     super.mount(parent, newSlot);
-    if (ownerEnabled) providerRef.resolveManager(this);
+    providerRef.resolveManager(this);
   }
 
   /// A rebuild re-records every edge it wants, so the previous ones go first.
@@ -623,13 +690,13 @@ mixin _NotifyScopeElementMixin on Element {
   /// registered on it for the whole life of the element.
   @override
   void performRebuild() {
-    if (ownerEnabled) providerRef.clearListeners();
+    providerRef.clearListeners();
     super.performRebuild();
   }
 
   @override
   void unmount() {
-    if (ownerEnabled) providerRef.dispose();
+    providerRef.dispose();
     super.unmount();
   }
 }

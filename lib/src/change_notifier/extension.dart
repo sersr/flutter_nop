@@ -7,7 +7,7 @@ import '../../change_notifier.dart';
 ///
 /// `.al` returns the same node for the same notifier, so wrapping it again
 /// costs nothing and adds no listener.
-extension NsValueNotifierExt<T extends Object?> on ValueNotifier<T> {
+extension NsValueNotifierExt<T> on ValueNotifier<T> {
   ValueNotifierRefDelegate<T> get al {
     return ValueListenableRef.of(this);
   }
@@ -48,7 +48,7 @@ extension NsValueNotifierListExt<E> on ValueNotifier<List<E>> {
 }
 
 /// `.aList` on a node that holds a list.
-extension NsListExt<E> on AV<List<E>> {
+extension NsListExt<E> on ValueListenableRefMixin<List<E>> {
   AList<E> get aList {
     return .new(this);
   }
@@ -62,7 +62,7 @@ extension NsValueNotifierMapExt<K, V> on ValueNotifier<Map<K, V>> {
 }
 
 /// `.aMap` on a node that holds a map.
-extension NsMapExt<K, V> on AV<Map<K, V>> {
+extension NsMapExt<K, V> on ValueListenableRefMixin<Map<K, V>> {
   AMap<K, V> get aMap {
     return .new(this);
   }
@@ -79,6 +79,16 @@ extension NsBuilderExt on ProviderCallback {
 extension NsContextExt on WidgetBuilder {
   Ns get ns {
     return .context(this);
+  }
+}
+
+/// `.ns` on a builder that takes nothing.
+///
+/// `.value` inside it still subscribes the element: the scope is the element,
+/// not the builder's signature.
+extension NsPlainExt on Widget Function() {
+  Ns get ns {
+    return .plain(this);
   }
 }
 

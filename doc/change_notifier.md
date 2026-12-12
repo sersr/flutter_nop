@@ -5,8 +5,11 @@ the readers watching it, **scopes** that rebuild an element when a node changes,
 and **providers** that build a cached object lazily and dispose it once nothing
 reads it.
 
-Every edge is explicit. Reading `.value` records nothing; a read subscribes only
-when it goes through `hold(ref)` or `watch(context)`.
+A read subscribes only inside a **read scope**, and a scope is a stack entry, not
+a zone: a `.ns` builder, a node recompute and a provider factory each push their
+ref for one synchronous call, and `.value` inside that call records the edge.
+Outside a scope `.value` is just a read; `hold(ref)` / `watch(context)` name the
+reader explicitly.
 
 Everything described here lives in `lib/src/change_notifier/`.
 
@@ -30,36 +33,40 @@ Contents: [1 reading](#1-reading) · [2 notifiers](#2-notifiers) ·
 
 ## 1. Reading
 
-There is one rule: **a read subscribes only when it names the reader**.
+Inside a read scope (see [§2](#value-and-its-scope)) `.value` already
+subscribes. The explicit forms name the reader when you want to be sure, or when
+the read happens outside any scope:
 
 | how | returns | registers |
 | --- | --- | --- |
+| `node.value` | the value | yes — the scope that is reading right now |
 | `node.hold(ref)` | the value | yes — `ref` becomes a dependent of `node` |
 | `node.watch(context)` | the value | yes — the element is rebuilt by `node.childRef` |
-| `node.value` | the value | no |
 
 `hold(ref)` is the form used inside a factory (the factory's ref), inside a
 builder (`ref` from a `.ns` provider builder) and inside a `ProviderBase`
-(`holder`). `watch(context)` is the form used by a widget that has no ref of its
+(its own `ref`). `watch(context)` is the form used by a widget that has no ref of its
 own.
 
 ```dart
 final count = 0.val;                       // ValueNotifierRef<int>
 
-count.value;                               // read, records nothing
+count.value;                               // read + edge to the current scope
 count.hold(ref);                           // read + edge to whoever owns ref
 Text('${count.watch(context)}');           // read + this element rebuilds
 ```
 
-`.ns` has two shapes:
+`.ns` takes three builder shapes:
 
 | builder | extension | result |
 | --- | --- | --- |
+| `Widget Function()` | `NsPlainExt` | `Ns.plain` |
 | `WidgetBuilder` | `NsContextExt` | `Ns.context` |
 | `ProviderCallback` | `NsBuilderExt` | `Ns` |
 
-The second shape gets the element's `ProviderRef`; that is the ref a provider
-read in the builder is held through.
+All three are the same read scope: the element pushes its own `ProviderRef`
+while the builder runs, so `.value` inside subscribes that element. Only the
+signature differs — the `ProviderCallback` shape also receives the ref.
 
 ```dart
 Widget buildCounter() {
@@ -94,6 +101,34 @@ items.notify();     // publish without a change, the owner's "force" switch
 `AList` / `AMap` mutate first and publish unconditionally, so `addAll([])` still
 notifies. That is deliberate.
 
+### value and its scope
+
+`value` subscribes whatever is reading right now:
+
+```dart
+Widget build() => (context) {
+  final a = count.value;   // subscribes this element: a change rebuilds it
+  return Text('$a');
+}.ns;
+```
+
+"Whatever is reading right now" is a **stack of refs**, pushed for one
+synchronous call and popped when it returns — no zone, so an exception or an
+early `return` cannot leave a reader behind:
+
+| pushed by | covers |
+| --- | --- |
+| a `.ns` element | its `build` callback; both builder shapes |
+| a `NotifierRef` / `NotifierRefAsync` recompute | the synchronous part of the builder |
+| a provider factory | the synchronous part of the factory |
+
+Outside all three (a plain `State.build`, an event handler, a test body) `value`
+is just a read and subscribes nothing. The refs are the same ones `hold(ref)`
+and `watch(context)` use, so the styles mix: `.value` for a scoped read,
+`hold` / `watch` to be explicit. There is no opt-out getter — to read without
+subscribing, read outside the scope, or fetch the object once through
+`provider.read()` on the provider side.
+
 An existing notifier is wrapped, not copied:
 
 ```dart
@@ -110,13 +145,13 @@ own `childRef`:
 
 ```dart
 late final hint = ((Ref ref) {
-  if (valid.hold(ref) == 0) return '';
-  return text.hold(ref);
-}).val;                                   // NotifierRef<String>
+  if (valid.value == 0) return '';   // `.value` subscribes this node
+  return text.hold(ref);             // explicit edge, same result
+}).val;                              // NotifierRef<String>
 
 late final ipInfo = ((Ref ref) async {
   return IpAddr.getIpInfo();
-}).val;                                   // NotifierRefAsync<IpInfo>
+}).val;                              // NotifierRefAsync<IpInfo>
 ```
 
 `NotifierRefAsync` keeps the last good value in `value`, exposes a `Future` in
@@ -136,18 +171,21 @@ you (see [8](#8-gotchas)).
 A provider is a lazily created object identified by `(group, key ?? params)`.
 The factory receives the provider's own ref, so it can read other nodes and
 record a provider-to-provider edge. `ProviderBase` is the exception: it is
-constructed **without** the ref, and the instance cannot reach it — a controller
-reads through `holder` and stays reactive through notifiers.
+constructed **without** the ref, and the instance cannot reach it — inside the
+instance a controller reads through its own `ref`, which lives exactly as long as
+the object and never rebuilds it. Dependencies that should rebuild the provider
+belong in the factory; a controller that only needs to *react* owns a
+`Ref.providerRef(onChanged: ...)`.
 
 ```dart
 final class SettingController extends ProviderBase {
-  SettingController() : flag = Flag.provider.hold(holder).value;
+  SettingController() : flag = Flag.provider.hold(ref).value;
   final ValueNotifierRef<bool> flag;
   static final provider = InstanceCreator((ref) => SettingController());
 }
 
 final class ConfigController extends ProviderBase {
-  ConfigController() : settings = SettingController.provider.hold(holder).value;
+  ConfigController() : settings = SettingController.provider.hold(ref).value;
   final SettingController settings;
   static final provider = InstanceCreator((ref) => ConfigController());
 }
@@ -161,6 +199,45 @@ final derived = InstanceCreator<int, void>(
 );
 ```
 
+A factory that declares no edge has no use for the ref, so it can skip it —
+`InstanceCreator<T, void>.withoutRef(T Function())`, and for the parameterised
+form `InstanceCreatorParams<T, P>.withoutRef(T Function(P params))`, where the
+params still pick the cache key. The provider then never rebuilds itself; what
+its methods read later goes through its own `ProviderBase.ref` or `read()`.
+
+### Node products
+
+When `T` is a live node (a `RefListenerMixin`: `NotifierRef`, `NotifierRefAsync`,
+`ValueNotifierRef`, `ValueListenableRef`, and anything built on them), the slot
+is a per-key holder. The node owns its change graph — it recomputes itself and
+notifies the refs and elements watching it — so the slot never rebuilds it and
+never demotes it to a weak reference. Holding works like a value slot otherwise:
+the node is pinned strongly while at least one ref is attached to the slot, and
+dropped one grace window (5s) after the last one goes.
+
+```dart
+final storage = InstanceCreatorParams<ValueNotifierRef<int>, String>(
+  (ref) => ValueNotifierRef(load(ref.params)),
+);
+
+storage.hold(ref, 'volume').value.hold(ref); // 取缓存 + 订阅
+```
+
+What that means in practice:
+
+- a node read inside the factory only feeds the initial value: the edges the
+  factory recorded are dropped when it returns, and `..hold(ref)` on the product
+  stays inert instead of recreating the node on every change;
+- `refresh()` on such a creator only logs and returns — refresh the node instead
+  (`node.refresh()`, or rebuild it from its own inputs);
+- once released, the next read builds a **new** node from the same factory, so a
+  place that keeps a node around must also keep a ref on it (`hold`/`watch`);
+  a node kept without a ref will silently become a stale copy;
+- the slot itself is not closed and the node is not disposed on release — an
+  outside holder keeps working, it is just no longer the cached one;
+- `ProviderBase` is **not** a node (it is `StrongNotifierMixin`): it keeps the
+  rebuild lifecycle, `onInit`/`onDispose`, and the grace timers.
+
 ### Reading a provider
 
 | where | call | returns |
@@ -168,7 +245,7 @@ final derived = InstanceCreator<int, void>(
 | a widget that owns a ref (`.ns` provider builder) | `SettingController.provider.hold(ref).value` | `SettingController` |
 | a widget that just needs the value | `SettingController.provider.watch(context)` | `SettingController` |
 | inside a provider factory | `SettingController.provider.hold(ref).value` | `SettingController` |
-| inside a `ProviderBase` method | `SettingController.provider.hold(holder).value` | `SettingController` |
+| inside a `ProviderBase` method | `SettingController.provider.hold(ref).value` | `SettingController` |
 | a handle to keep around | `SettingController.provider.get()` | `ProviderHandle<SettingController>` |
 
 `get()` and `hold()` are lazy: they only build a handle, the instance is created
@@ -263,7 +340,7 @@ dependent is notified. Every reader is notified — a reader cannot pin the
 provider, but a mounted element still has to rebuild on the new object.
 A `ProviderBase` rebuilds like any other object. If the factory hands back the
 same instance the shortcut still applies; a new instance replaces the old one,
-and the old one is closed on the spot: `close()`, `onDispose`, then its `holder`
+and the old one is closed on the spot: `close()`, `onDispose`, then its own `ref`
 drops the edges it read through. So its readers always end up on the object that
 is currently in the slot.
 
@@ -296,7 +373,7 @@ alive.
 | ref | created by | who closes it |
 | --- | --- | --- |
 | `WeakRef` | `Ref.weakRef()` | nobody, the entry goes away with the ref |
-| `ProviderRef` | `.ns` provider builder, `RouteNode`, `ProviderContainer`, `ProviderBase.holder` | its owner, see below |
+| `ProviderRef` | `.ns` provider builder, `RouteNode`, `ProviderContainer`, `ProviderBase.ref` | its owner, see below |
 | `ElementRef` | `creator.watch(context)`, `ProviderHandle.watch` | the element / its finalizer |
 
 `ProviderRef` has a lifetime, but only for **refresh registration** and for
@@ -307,8 +384,8 @@ telling its owner to rebuild; it does not pin a provider:
   drops its edge;
 - `RouteNode` → `route.completed` (or `NRouter.clear`);
 - `ProviderContainer` → its `State.dispose`;
-- `ProviderBase.holder` → the instance's `_dispose`, and it carries the
-  `onChanged` that marks the slot for recreation.
+- `ProviderBase.ref` → the instance's `_dispose`; it carries no `onChanged`, so
+  it never rebuilds the instance.
 
 A `Ref` you construct yourself is yours to `dispose()`: that drops its dependency
 edges and tells the provider one reader is gone. Owners call exactly the same
@@ -349,10 +426,12 @@ parent, `clear()` and `close()` release the route's refs.
 
 ## 8. Gotchas
 
-- **Reading `.value` subscribes to nothing.** Inside a factory, a builder or a
-  `ProviderBase` method, use `hold(ref)` / `hold(holder)`; inside a widget without
-  a ref, use `watch(context)`. This is on purpose: an implicit "read = listen"
-  needs a zone to know who is reading, and that zone cannot be bounded.
+- **Reading `.value` subscribes only inside a read scope.** A `.ns` builder, a
+  node recompute and a provider factory each push their ref for the duration of
+  one synchronous call; anywhere else `.value` is a plain read. Use `read` when
+  the read must not subscribe even inside a scope, and `hold(ref)` /
+  `watch(context)` when you want the edge spelled out — and when the read
+  happens after an `await`, which is outside every scope.
 - `hold` means two different things by receiver: `creator.hold(ref)` returns a
   `ProviderHandle`, `notifier.hold(ref)` returns the value.
 - `AList` / `AMap` mutate first and notify unconditionally — `addAll([])` or a

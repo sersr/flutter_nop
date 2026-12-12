@@ -1,10 +1,10 @@
 import 'package:flutter_nop/flutter_nop.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Every provider below reads [trigger] in its factory/constructor. That is the
-/// only dependency edge left, and it is explicit: a provider no longer receives
-/// a ref, so a notifier read only marks it dirty when it goes through
-/// `hold(ref)` (or `hold(holder)` inside a [ProviderBase]).
+/// Every provider below reads [trigger] in its factory. That is the only
+/// dependency edge left, and it is explicit: a provider no longer receives a
+/// ref, and an instance's own [ProviderBase.ref] never rebuilds it, so the
+/// factory is the only place a recreate edge can be declared.
 late ValueListenableRefMixin<int> trigger;
 
 var trackedDisposed = 0;
@@ -12,10 +12,6 @@ var trackedDisposed = 0;
 /// A [ProviderBase] used to pin down its two rules: it is replaced by a rebuild
 /// like a value object, and with no reader it is dropped on the spot.
 final class Tracked extends ProviderBase {
-  Tracked() {
-    trigger.hold(holder);
-  }
-
   @override
   void onDispose() => trackedDisposed++;
 }
@@ -98,7 +94,10 @@ void main() {
   });
 
   test('ProviderBase 也重建：依赖变更换实例，旧的走 onDispose', () {
-    final creator = InstanceCreator<Tracked, void>((ref) => Tracked());
+    final creator = InstanceCreator<Tracked, void>((ref) {
+      trigger.hold(ref);
+      return Tracked();
+    });
     trackedDisposed = 0;
     final ref = Ref.weakRef();
     var notified = 0;
@@ -118,7 +117,10 @@ void main() {
   });
 
   test('没有读者时依赖变更立刻释放，下次读重建', () {
-    final creator = InstanceCreator<Tracked, void>((ref) => Tracked());
+    final creator = InstanceCreator<Tracked, void>((ref) {
+      trigger.hold(ref);
+      return Tracked();
+    });
     trackedDisposed = 0;
     final ref = Ref.weakRef();
     final first = creator.hold(ref).value;

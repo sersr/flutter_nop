@@ -1,15 +1,16 @@
 import 'package:flutter_nop/flutter_nop.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// The reading rule, pinned: `.value` records nothing, `hold(ref)` does, and a
-/// derived node is only as alive as the refs it was read through.
+/// The reading rule, pinned: `.value` inside a scope records the edge,
+/// `hold(ref)` names the reader itself, and a derived node is only as alive as
+/// the refs it was read through.
 void main() {
-  test('裸读 value 不建边，依赖变更不会重建', () {
+  test('工厂里 .value 自动建边，作用域外仍可显式 hold', () {
     final trigger = ValueNotifierRef(0);
     var created = 0;
     final creator = InstanceCreator<int, void>((ref) {
       created++;
-      return trigger.value; // no hold: no edge
+      return trigger.value;
     });
 
     final ref = Ref.weakRef();
@@ -17,8 +18,8 @@ void main() {
     expect(created, 1);
 
     trigger.value = 1;
-    expect(created, 1);
-    expect(creator.hold(Ref.weakRef()).value, 0);
+    expect(created, 2, reason: '`.value` inside a factory should subscribe');
+    expect(creator.hold(Ref.weakRef()).value, 1);
   });
 
   test('hold(ref) 建边，依赖变更重建', () {
