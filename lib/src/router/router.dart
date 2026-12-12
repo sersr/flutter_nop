@@ -173,55 +173,15 @@ class NRouter
 
   ProviderContainerManager get globalDependence => _global.container;
 
-  ProviderHandle<T> get<T, P extends Object?>(
-    InstanceCreator<T, P> creator,
-    BuildContext context, {
-    Object? key,
-    Object? group,
-    bool useEntryGroup = true,
-  }) {
-    final dependence = getRouteDependence(context);
-
-    if (useEntryGroup && group == null) {
-      final entry = RouteQueueEntry.of(context);
-      group ??= entry?.getGroup(T);
-    }
-
-    if (dependence case var dep?) {
-      final ref = dep.attach(context, creator);
-      return creator.get(ref, group: group, key: key);
-    }
-    final ref = _global.attach(context, creator);
-    return creator.get(ref, group: group, key: key);
-  }
-
-  static Object? getGroup<T>(BuildContext context) {
-    return RouteQueueEntry.of(context)?.getGroup(T);
-  }
-
-  ProviderHandle<T> getParams<T, P extends Object>(
-    InstanceCreatorParams<T, P> creator,
-    P params,
-    BuildContext context, {
-    Object? key,
-    Object? group,
-    bool useEntryGroup = true,
-  }) {
-    final dependence = getRouteDependence(context);
-
-    if (useEntryGroup && group == null) {
-      final entry = RouteQueueEntry.of(context);
-      group ??= entry?.getGroup(T);
-    }
-
-    if (dependence case var dep?) {
-      final ref = dep.attach(context, creator);
-      return creator.get(ref, params, group: group, key: key);
-    }
-    final ref = _global.attach(context, creator);
-    return creator.get(ref, params, group: group, key: key);
-  }
-
   @override
   RouteNode createNode() => .new()..init(_global.container);
+
+  static ProviderContainerManager? getContainer(BuildContext? context) {
+    if (context == null) return null;
+    final router = NRouter.maybeOf(context);
+    return router
+            ?.getRouteDependence(context, router.routerDelegate.topRoute)
+            ?.container ??
+        router?.globalDependence;
+  }
 }

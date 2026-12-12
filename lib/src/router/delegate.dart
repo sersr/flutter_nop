@@ -198,6 +198,8 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
 
   late final _observer = _RouteQueueObverser(router);
 
+  Route? get topRoute => _observer.topRoute;
+
   late final navObservers = [_observer, ...router.observers];
   @override
   Widget build(BuildContext context) {

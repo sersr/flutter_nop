@@ -14,23 +14,33 @@ class _RouteQueueObverser extends NavigatorObserver {
 
   @override
   void didReplace({Route? newRoute, Route? oldRoute}) {
-    if (newRoute?.isCurrent == true) {
+    // Replacing the top route hands the slot to newRoute; replacing a route in
+    // the middle of the stack leaves the top alone.
+    if (identical(oldRoute, _topRoute)) {
+      _topRoute = newRoute;
+    } else if (newRoute?.isCurrent ?? false) {
       _topRoute = newRoute;
     }
   }
 
   @override
   void didPop(Route route, Route? previousRoute) {
-    if (previousRoute?.isCurrent == true) {
+    // A pop removes the top route, so previousRoute becomes the new top. Popping
+    // the last route leaves previousRoute null and the slot has to follow it:
+    // keeping the popped route would hand out a disposed Route.
+    if (identical(route, _topRoute) || (previousRoute?.isCurrent ?? false)) {
       _topRoute = previousRoute;
     }
-    // router.didPop(route);
   }
 
-  // @override
-  // void didRemove(Route route, Route? previousRoute) {
-  //   router.didRemove(route);
-  // }
+  @override
+  void didRemove(Route route, Route? previousRoute) {
+    // A remove can hit any position (pages are dropped from the middle of the
+    // list), so only follow it when the route being removed is the top one.
+    if (identical(route, _topRoute) || (previousRoute?.isCurrent ?? false)) {
+      _topRoute = previousRoute;
+    }
+  }
 }
 
 class _RouteQueueRestoration

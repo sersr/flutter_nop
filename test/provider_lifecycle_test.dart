@@ -31,14 +31,14 @@ void main() {
     disposed.clear();
   });
 
-  test('tempRef 复用同一对象，每次读都把关闭倒计时重新计满', () {
+  test('read 复用同一对象，每次读都把关闭倒计时重新计满', () {
     fakeAsync((async) {
       final box = newBox();
-      final a = box.tempRef();
+      final a = box.read();
       expect(created, hasLength(1));
 
       async.elapse(const Duration(seconds: 4));
-      final b = box.tempRef();
+      final b = box.read();
       expect(identical(a, b), isTrue);
       expect(created, hasLength(1));
 
@@ -56,12 +56,12 @@ void main() {
   test('释放后再读会重建新对象', () {
     fakeAsync((async) {
       final box = newBox();
-      final a = box.tempRef();
+      final a = box.read();
 
       async.elapse(const Duration(seconds: 6));
       expect(disposed, [a]);
 
-      final b = box.tempRef();
+      final b = box.read();
       expect(identical(a, b), isFalse);
       expect(created, hasLength(2));
     });
@@ -74,8 +74,8 @@ void main() {
       final box = newBox();
       final ref = Ref.weakRef();
 
-      final a = box.get(ref).value;
-      final b = box.get(ref).value;
+      final a = box.watchRef(ref).value;
+      final b = box.watchRef(ref).value;
       expect(identical(a, b), isTrue);
       expect(created, hasLength(1));
 
@@ -87,12 +87,12 @@ void main() {
     fakeAsync((async) {
       final box = newBox();
       final ref = Ref.weakRef();
-      final a = box.get(ref).value;
+      final a = box.watchRef(ref).value;
 
       async.elapse(const Duration(seconds: 6)); // 只剩弱引用 → 降级
       expect(disposed, isEmpty);
 
-      final b = box.get(ref).value;
+      final b = box.watchRef(ref).value;
       expect(identical(a, b), isTrue);
       expect(created, hasLength(1));
 
@@ -104,11 +104,11 @@ void main() {
     fakeAsync((async) {
       final box = newBox();
       final weak = Ref.weakRef();
-      final a = box.get(weak).value;
+      final a = box.watchRef(weak).value;
       async.elapse(const Duration(seconds: 6)); // 降级
 
       final strong = Ref.strongRef();
-      final b = box.get(strong).value;
+      final b = box.watchRef(strong).value;
       expect(identical(a, b), isTrue);
       expect(created, hasLength(1));
 
@@ -127,13 +127,13 @@ void main() {
     });
   });
 
-  test('有强依赖时 tempRef 读不改动任何状态', () {
+  test('有强依赖时 read 读不改动任何状态', () {
     fakeAsync((async) {
       final box = newBox();
       final strong = Ref.strongRef();
-      final a = box.get(strong).value;
+      final a = box.watchRef(strong).value;
 
-      final b = box.tempRef();
+      final b = box.read();
       expect(identical(a, b), isTrue);
 
       async.elapse(const Duration(seconds: 30));
@@ -149,7 +149,7 @@ void main() {
     fakeAsync((async) {
       final box = newBox();
       final ref = Ref.strongRef();
-      final handle = box.get(ref);
+      final handle = box.watchRef(ref);
       final a = handle.value;
 
       ref.dispose();
@@ -165,7 +165,7 @@ void main() {
   test('关闭后 value() 返回 null，不会把槽位重新激活', () {
     fakeAsync((async) {
       final box = newBox();
-      box.tempRef();
+      box.read();
 
       async.elapse(const Duration(seconds: 6));
       expect(box.value(), isNull);

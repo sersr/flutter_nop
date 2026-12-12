@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nop/nop.dart';
 
-import '../../change_notifier.dart';
 import '../../flutter_nop.dart';
 import '../router/router.dart';
 
@@ -94,8 +93,12 @@ mixin NotifierMixin {
 /// the cache is stale. It is owned by the [AlScopeManager] it was mounted on
 /// (`.mount(this)` on a class that mixes it in), which disposes it together
 /// with that object.
-final class AlScope<T> extends AlScopeMixin implements ValueListenable<T> {
-  AlScope.val(this.builder, super.manager);
+final class AlScope<T>
+    with ChangeNotifier, NotifierMixin, AlScopeMixin
+    implements ValueListenable<T> {
+  AlScope.val(this.builder, AlScopeManager? manager) {
+    initManger(manager);
+  }
 
   var _isDirty = true;
   @override
@@ -138,10 +141,16 @@ final class AlScope<T> extends AlScopeMixin implements ValueListenable<T> {
     _isDirty = false;
     return _value = runScope<T>(builder);
   }
+
+  @override
+  void dispose() {
+    close();
+    super.dispose();
+  }
 }
 
-abstract class AlScopeMixin with ChangeNotifier, NotifierMixin {
-  new(AlScopeManager? manager) {
+mixin AlScopeMixin {
+  void initManger(AlScopeManager? manager) {
     manager?._mountScope(this);
     if (manager != null) {
       _manager = .new(manager);
@@ -155,23 +164,22 @@ abstract class AlScopeMixin with ChangeNotifier, NotifierMixin {
 
   late final _finalizer = Finalizer(_onRemove);
   void _onRemove(v) {
-    dispose();
+    close();
   }
 
   var _closed = false;
   bool get closed => _closed;
-  @override
-  void dispose() {
+
+  void close() {
     if (_closed) return;
     _closed = true;
-    clear();
     _finalizer.detach(this);
     _manager?.target?._unmountScope(this);
-    super.dispose();
   }
 
-  @override
   bool get enabled => !_closed && _manager?.target?._disposed != true;
+
+  void dispose();
 }
 
 /// Async counterpart of [AlScope].
@@ -179,13 +187,16 @@ abstract class AlScopeMixin with ChangeNotifier, NotifierMixin {
 /// [value] is the last successful result, [valueAsync] a future that resolves
 /// it. Failures are retried after [retryDuration] and reported through the
 /// future returned by [valueAsync].
-final class AlScopeAsync<T> extends AlScopeMixin
+final class AlScopeAsync<T>
+    with ChangeNotifier, NotifierMixin, AlScopeMixin
     implements ValueListenable<T?> {
   AlScopeAsync.val(
     this.builder,
-    super.manager, {
+    AlScopeManager? manager, {
     this.retryDuration = const Duration(seconds: 30),
-  }) : assert(retryDuration >= .zero);
+  }) : assert(retryDuration >= .zero) {
+    initManger(manager);
+  }
 
   final Duration retryDuration;
 
@@ -349,6 +360,12 @@ final class AlScopeAsync<T> extends AlScopeMixin
         }
       });
   }
+
+  @override
+  void dispose() {
+    close();
+    super.dispose();
+  }
 }
 
 /// Owner of every [AlScope] / [AlScopeAsync] mounted to it.
@@ -392,7 +409,7 @@ mixin class AlScopeManager {
     _scopes.clear();
 
     for (var scope in scopes) {
-      scope.dispose();
+      scope.close();
     }
   }
 

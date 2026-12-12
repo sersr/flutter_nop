@@ -18,6 +18,13 @@ abstract class Ref with ChangeNotifier, ContextManager {
 
   Object? debugInfo;
 
+  ProviderHandle<T> watch<T>(
+    ProviderHandle<T> handle, {
+    AlScopeManager? manager,
+  }) {
+    return .new(handle.provider, manager);
+  }
+
   @override
   ElementValue create(Element context) {
     return .new(.new(context), this);
@@ -29,7 +36,7 @@ abstract class Ref with ChangeNotifier, ContextManager {
     if (_disposed) return;
     try {
       notifyListeners();
-      // update();
+      update();
     } catch (e, s) {
       Log.e('$e\n$s');
     }
@@ -58,7 +65,7 @@ abstract class Ref with ChangeNotifier, ContextManager {
     if (_disposed) return;
     _disposed = true;
     _detachProviders();
-    // clearContext();
+    clearContext();
     super.dispose();
   }
 
@@ -175,6 +182,27 @@ final class WeakRef extends Ref with RefProviderMixin {
   }
 }
 
+/// The ref a [ProviderContainerManager] hands out for one element.
+///
+/// Weak like [WeakRef] — it never pins a provider — but [markDirty] rebuilds
+/// that element, which is what `creator.watch(context)` relies on.
+final class ElementRef extends Ref with RefProviderMixin {
+  new(this.element) : super(isTempRef: false);
+
+  final WeakReference<Element> element;
+
+  @override
+  bool get isWeakRef => true;
+
+  @override
+  void markDirty() {
+    if (_disposed) return;
+    super.markDirty();
+    final target = element.target;
+    if (target != null && target.mounted) target.markNeedsBuild();
+  }
+}
+
 /// A [Ref] that has a lifetime: it holds what it reads and reacts to changes.
 ///
 /// Every dependency edge is stored twice, once here in [_providers] and once in
@@ -257,7 +285,7 @@ mixin ProviderContainerMixin {
 
   static ProviderContainerManager of(BuildContext? context) {
     return ProviderContainerManager.of(context) ??
-        NRouter.maybeOf(context)?.globalDependence ??
+        NRouter.getContainer(context) ??
         ProviderContainerManager.global;
   }
 
@@ -334,6 +362,14 @@ final class ProviderContainerManager
 
   @override
   bool get isWeakRef => _disposed;
+
+  /// One element, one weak ref that can rebuild it. A plain [Ref] never
+  /// reaches the element, so a provider recreate would leave the widget stale.
+  @override
+  ElementValue create(Element context) {
+    final element = WeakReference(context);
+    return .new(element, ElementRef(element));
+  }
 
   /// The manager exposed by the nearest enclosing [ProviderContainer].
   static ProviderContainerManager? of(BuildContext? context) {
@@ -422,7 +458,6 @@ mixin ContextManager {
 
   Ref attach(BuildContext context, Object debugObj) {
     if (!context.mounted) return .weakRef();
-    if (isWeakRef) return .weakRef();
 
     if (context is! Element) {
       Log.e('error: $context must a Element.');
@@ -433,10 +468,13 @@ mixin ContextManager {
 
     final v = _weakRefs.putIfAbsent(key, () {
       _finalizer.attach(context, key, detach: key);
-      final page = ModalRoute.of(context);
 
       final value = create(context);
       if (noplogEnabled) {
+        ModalRoute? page;
+        if (WidgetsBinding.instance.schedulerPhase != .persistentCallbacks) {
+          page = ModalRoute.of(context);
+        }
         final info = "${page?.settings.name} ${key.key} $debugObj";
         value
           ..info = info

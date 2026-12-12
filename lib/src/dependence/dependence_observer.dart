@@ -16,8 +16,10 @@ abstract mixin class DependenceManager<T extends RouteNode> {
   }
 
   T createNode();
-  T? getRouteDependence(BuildContext context) {
-    final route = ModalRoute.of(context);
+  T? getRouteDependence(BuildContext context, Route? route) {
+    if (WidgetsBinding.instance.schedulerPhase != .persistentCallbacks) {
+      route = ModalRoute.of(context) ?? route;
+    }
 
     if (route == null) return _currentDependence;
 
@@ -26,8 +28,11 @@ abstract mixin class DependenceManager<T extends RouteNode> {
     final currentRouteDep = createNode();
 
     _caches[route] = currentRouteDep;
-
-    route.completed.whenComplete(() {
+    Future future = route.popped;
+    if (route case TransitionRoute r) {
+      future = r.completed;
+    }
+    future.whenComplete(() {
       _caches.remove(route);
       currentRouteDep.close();
     });
