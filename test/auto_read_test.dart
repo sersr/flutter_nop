@@ -121,7 +121,7 @@ void main() {
     final source = 0.val;
     var created = 0;
 
-    final creator = InstanceCreator<int, void>((ref) {
+    final creator = InstanceCreator<int>((ref) {
       created++;
       return source.value;
     });
@@ -146,8 +146,9 @@ void main() {
 
   testWidgets('provider 槽位的 .value 在元素里自动订阅', (tester) async {
     final source = 0.val;
-    final creator = InstanceCreator<int, void>((ref) => source.value);
+    final creator = InstanceCreator<int>((ref) => source.value);
     final slot = creator.provider()();
+
     var builds = 0;
 
     await tester.pumpWidget(
@@ -165,7 +166,11 @@ void main() {
     source.value = 3;
     await tester.pump();
     expect(find.text('3'), findsOneWidget);
-    expect(builds, 2, reason: '`.value` on the slot should subscribe the element');
+    expect(
+      builds,
+      2,
+      reason: '`.value` on the slot should subscribe the element',
+    );
 
     // Let the weak-holder grace window expire so no timer outlives the test.
     await tester.pumpWidget(const SizedBox());

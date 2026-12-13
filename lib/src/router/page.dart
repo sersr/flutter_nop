@@ -250,9 +250,10 @@ class _MaterialIgnorePageRoute<T> extends PageRoute<T>
   }
 }
 
+/// Route paths: literal segments, named parameters, and a query string:
 ///
 /// path:     `/path/to/world`
-///           `/user/:id/book/:id/path`
+///           `/user/:id/book/:bookId/path`
 ///           `/user?id=123&bookId=456`
 class NPage {
   NPage({

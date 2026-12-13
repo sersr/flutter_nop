@@ -1,61 +1,47 @@
 # state manager & route generator
 
-
 example: [router_demo](https://github.com/sersr/router_demo)
 
 ## state manager
 
-#### nop version:
-```dart
-    class CounterState {}
-    //...
-    Nav.put(() => CounterState());
-    //...
-
-    final app = MaterialApp(
-      ...
-      navigatorObservers: [
-        ...,
-        Nav.observer,
-      ]
-      ...
-    );
-
-    runApp(app);
-
-    //...
-    Widget build(BuildContext context) {
-        final counter = context.getType<CounterState>();
-        //...
-    }
-```
-
-#### router version:  
-example: [router_demo](https://github.com/sersr/router_demo)
+Nodes hold a value and record the refs that read them; providers are lazily
+created objects cached by their creator. The full guide is
+[doc/change_notifier.md](./doc/change_notifier.md).
 
 ```dart
-    class CounterState {}
+import 'package:flutter_nop/flutter_nop.dart';
 
-    final router = NRouter( ... );
+final count = 0.val;                       // ValueNotifierRef<int>
 
-    //...
-    router.put(() => CounterState());
-    //...
-    
-    final app = MaterialApp.router(
-      routerConfig: router,
-      // ...
-    );
-    runApp(app);
-
-    //...
-    Widget build(BuildContext context) {
-        final counter = context.grass<CounterState>();
-        //...
-    }
+Widget counter(BuildContext context) {
+  // inside `.ns` a plain `.value` read subscribes this element
+  return (() => Text('${count.value}')).ns;
+}
 ```
 
+A provider reads nodes while it is built and is rebuilt when they change. Its
+constructor runs inside the factory's read scope, so a `.value` read there
+records the same edge `hold(ref)` would:
 
+```dart
+final class Counter extends ProviderBase {
+  Counter() {
+    value = count.value;                   // recreate edge: count -> Counter
+  }
+  late final int value;
+  static final provider = InstanceCreator((ref) => Counter());
+}
+
+Widget counterText(BuildContext context) {
+  return (context, ref) {
+    final counter = Counter.provider.hold(ref).value;
+    return Text('${counter.value}');
+  }.ns;
+}
+```
+
+`Counter.provider.watch(context)` is the shorter form when the widget has no ref
+of its own.
 
 ## route generator
 
@@ -63,69 +49,56 @@ pubspec.yaml:
 
 ```yaml
   dependencies:
-    nop_annotations:
+    nop:
 
   dev_dependencies:
     nop_gen:
     build_runner:
 ```
 
-#### nop version:
-
-link: [route_gen](./test/src/route_gen.dart)  
+Routes are declared with `RouterMain` / `RouterPage` from `package:nop`:
 
 ```dart
-//  routes.dart
+// routes.dart
 
-    import 'package:nop_annotations/nop_annotations.dart';
+    import 'package:nop/nop.dart';
 
     part 'routes.g.dart';
 
-    @NopRouteMain(
-      main: MyHomePage,
+    @RouterMain(
+      page: MyHomePage,
       pages: [
-        RouteItem(page: SecondPage),
-        RouteItem(page: ThirdPage),
+        RouterPage(page: SecondPage),
       ],
     )
     class AppRoutes {}
 
     class SecondPage extends StatelessWidget {
-        const SecondPage({super.key, String? title});
+        const SecondPage({super.key});
         //...
     }
-
 ```
-
-    dart run build_runner build  
-
-
-```dart
-// 'routes.g.dart'
-
-    class Routes {
-        //...
-      static final _secondPage =  NopRoute(
-        name: '/secondPage',
-        fullName: '/secondPage',
-        builder: (context, arguments) => const Nop.page(
-        child: SecondPage(title: arguments['title']),
-        ),
-      );
-    }
-
-    class NavRoutes {
-      static NopRouteAction<T> secondPage<T>({
-        BuildContext? context, String? title,
-      }) {
-        return NopRouteAction(
-            context: context, route: Routes._secondPage, arguments:  {'title': title});
-      }
-    }
-```
-
-#### router version:
-
-[router_demo](https://github.com/sersr/router_demo/tree/main/lib/_routes/route.dart)
 
     dart run build_runner build --delete-conflicting-outputs
+
+The generated file holds one `NPage` per route (`NPageMain` for the root, its
+`pageBuilder` returning a `MaterialIgnorePage`), plus a `NavRoutes` class whose
+static methods return a `RouterAction`. `className` / `navClassName` on
+`RouterMain` rename those two classes.
+
+### router
+
+`NRouter` implements `RouterConfig`, so it plugs into `MaterialApp.router`
+directly. The import is `package:flutter_nop/router.dart`:
+
+```dart
+import 'package:flutter_nop/router.dart';
+
+final router = NRouter(rootPage: ...);   // the generated NPageMain
+
+final app = MaterialApp.router(routerConfig: router);
+```
+
+`router.build(context)` is the alternative, for `MaterialApp.builder`.
+
+example: [router_demo](https://github.com/sersr/router_demo/tree/main/lib/_routes/route.dart)

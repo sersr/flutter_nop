@@ -33,8 +33,8 @@ void main() {
   late bool equalByValue;
   late int value;
 
-  InstanceCreator<Object, void> newDerived() {
-    return InstanceCreator<Object, void>((ref) {
+  InstanceCreator<Object> newDerived() {
+    return InstanceCreator<Object>((ref) {
       // The edge that makes the recreate cascade reach this provider.
       trigger.hold(ref);
       return equalByValue ? V(value) : cached;
@@ -94,7 +94,7 @@ void main() {
   });
 
   test('ProviderBase 也重建：依赖变更换实例，旧的走 onDispose', () {
-    final creator = InstanceCreator<Tracked, void>((ref) {
+    final creator = InstanceCreator<Tracked>((ref) {
       trigger.hold(ref);
       return Tracked();
     });
@@ -117,7 +117,7 @@ void main() {
   });
 
   test('没有读者时依赖变更立刻释放，下次读重建', () {
-    final creator = InstanceCreator<Tracked, void>((ref) {
+    final creator = InstanceCreator<Tracked>((ref) {
       trigger.hold(ref);
       return Tracked();
     });
@@ -142,12 +142,8 @@ void main() {
 
   test('provider 之间通过工厂 ref 建立依赖', () {
     final leafTrigger = ValueNotifierRef(0);
-    final leaf = InstanceCreator<int, void>(
-      (ref) => leafTrigger.hold(ref),
-    );
-    final derived = InstanceCreator<int, void>(
-      (ref) => leaf.hold(ref).value * 10,
-    );
+    final leaf = InstanceCreator<int>((ref) => leafTrigger.hold(ref));
+    final derived = InstanceCreator<int>((ref) => leaf.hold(ref).value * 10);
 
     final ref = Ref.weakRef();
     expect(derived.hold(ref).value, 0);

@@ -8,7 +8,7 @@ void main() {
   test('工厂里 .value 自动建边，作用域外仍可显式 hold', () {
     final trigger = ValueNotifierRef(0);
     var created = 0;
-    final creator = InstanceCreator<int, void>((ref) {
+    final creator = InstanceCreator<int>((ref) {
       created++;
       return trigger.value;
     });
@@ -25,7 +25,7 @@ void main() {
   test('hold(ref) 建边，依赖变更重建', () {
     final trigger = ValueNotifierRef(0);
     var created = 0;
-    final creator = InstanceCreator<int, void>((ref) {
+    final creator = InstanceCreator<int>((ref) {
       created++;
       return trigger.hold(ref);
     });

@@ -2,11 +2,11 @@ part of 'notifier_scope.dart';
 
 /// The handle a provider keeps for one thing that reads it.
 ///
-/// When a provider is read, `ProviderInstance._mount` stores this handle as a
-/// weak dependent, and later pushes changes back through [markDirty]. Every
+/// When a provider is read, [RefListenableMixin.mount] stores this handle as a
+/// weak dependent, and later pushes changes back through [invalidate]. Every
 /// ref is weak: it never pins a provider, it only lets the provider notify it
-/// while it is alive. Build one with [Ref.weakRef] or [Ref.tempRef] — the class
-/// itself is not instantiable.
+/// while it is alive. Build one with [Ref.weakRef], [Ref.providerRef] or
+/// [Ref.tempRef] — the class itself is not instantiable.
 abstract class Ref with ChangeNotifier, ContextManager {
   new({this.debugLabel, this.isTempRef = false});
   factory weakRef({String? debugLabel}) = WeakRef.new;
@@ -19,8 +19,14 @@ abstract class Ref with ChangeNotifier, ContextManager {
 
   Object? debugInfo;
 
+  /// Returns a handle on the same provider that reads through this ref.
+  ///
+  /// The handle keeps its own lifetime: a `value` read mounts this ref on the
+  /// provider, so a change upstream reaches whatever this ref rebuilds, and
+  /// `dispose()` on the result closes this ref too. Only the provider closure is
+  /// reused — [handle]'s `group` / `key` and its own ref are not carried over.
   ProviderHandle<T> watch<T>(ProviderHandle<T> handle) {
-    return .new(handle.provider);
+    return .new(handle.provider, this);
   }
 
   @override
@@ -28,9 +34,13 @@ abstract class Ref with ChangeNotifier, ContextManager {
     return .new(.new(element), this);
   }
 
-  /// Forwards a change to [onChanged]. Exceptions are logged instead of
-  /// rethrown, so one broken listener cannot break the propagation loop.
-  void markDirty() {
+  /// Marks this reader stale: notifies its own listeners and rebuilds the
+  /// elements attached to it.
+  ///
+  /// [ProviderRef] additionally forwards the change to its `onChanged`.
+  /// Exceptions are logged instead of rethrown, so one broken listener cannot
+  /// break the propagation loop.
+  void invalidate() {
     if (_disposed) return;
     try {
       notifyListeners();
@@ -73,18 +83,13 @@ abstract class Ref with ChangeNotifier, ContextManager {
   bool get hasProviders;
 
   /// Registers [provider] as something this ref reads.
-  void dependOn(RefListenerMixin provider) {}
+  void dependOn(RefListenableMixin provider) {}
 
   /// Drops every dependency edge but keeps the ref open.
   ///
-  /// Used before a recreate and before a refresh: the providers stay alive and
-  /// are read again while rebuilding, so the edges are rebuilt from scratch.
+  /// Used before a recreate: the providers stay alive and are read again while
+  /// rebuilding, so the edges are rebuilt from scratch.
   void _detachProviders() {}
-
-  /// Refreshes everything this ref reads, then marks itself dirty so the next
-  /// read rebuilds. Guarded against re-entry, since a provider hook may refresh
-  /// its ref again.
-  void refresh() {}
 }
 
 /// Refs that are reading right now, innermost last.
@@ -100,7 +105,15 @@ final _readers = <Ref>[];
 /// The scope a `.value` read should subscribe to, `null` for a plain read.
 Ref? get _currentReader => _readers.isEmpty ? null : _readers.last;
 
-mixin RefListenerMixin {
+/// Something a [Ref] can read and be notified by: the provider side of an edge.
+///
+/// Naming follows [Listenable]: a listener listens, a listenable is listened to.
+/// This mixin is the latter — it keeps the refs reading it in [_weakRefs] and
+/// walks them in [markNeedsRecreate], so it never pins a reader.
+///
+/// The ref side of the same edge is [RefProvidersMixin], which remembers which
+/// listenables it read so `invalidate` and `dispose` can walk back up.
+mixin RefListenableMixin {
   bool get isClosed;
 
   bool refIsValid(Ref ref);
@@ -180,7 +193,7 @@ mixin RefListenerMixin {
         if (e.target case final Ref ref) ref,
     ];
     for (var item in refs) {
-      item.markDirty();
+      item.invalidate();
     }
   }
 
@@ -199,23 +212,21 @@ mixin RefListenerMixin {
   /// A [TempRef] read: nothing is registered, but it still counts as a ref
   /// coming in, so the provider restarts its grace countdown.
   void onTempRead();
-
-  void handleRefresh();
 }
 
-mixin RefProviderMixin on Ref {
+mixin RefProvidersMixin on Ref {
   /// Providers this ref reads; mirrored in each provider's dependents.
   ///
-  /// Every ref keeps this list, so [refresh] works from any kind.
-  /// What makes it weak is only how the *provider* stores it.
-  final _providers = <RefListenerMixin>{};
+  /// Every ref keeps this list, so [Ref.invalidate] and [Ref.dispose] can walk
+  /// it from any kind. What makes it weak is only how the *provider* stores it.
+  final _providers = <RefListenableMixin>{};
 
   @override
   bool get hasProviders => _providers.isNotEmpty;
 
   /// Registers [provider] as something this ref reads.
   @override
-  void dependOn(RefListenerMixin provider) {
+  void dependOn(RefListenableMixin provider) {
     if (_disposed) {
       // A disposed handle has no lifetime left to walk the graph with: it
       // shows up as a weak dependent on the provider side and nothing else.
@@ -229,8 +240,8 @@ mixin RefProviderMixin on Ref {
 
   /// Drops every dependency edge but keeps the ref open.
   ///
-  /// Used before a recreate and before a refresh: the providers stay alive and
-  /// are read again while rebuilding, so the edges are rebuilt from scratch.
+  /// Used before a recreate: the providers stay alive and are read again while
+  /// rebuilding, so the edges are rebuilt from scratch.
   @override
   void _detachProviders() {
     if (_providers.isEmpty) return;
@@ -241,26 +252,6 @@ mixin RefProviderMixin on Ref {
       item.removeDependent(this);
     }
   }
-
-  var _refreshing = false;
-
-  @override
-  void refresh() {
-    if (_refreshing) return;
-    if (_disposed) return;
-    if (_providers.isEmpty) return;
-    try {
-      _refreshing = true;
-      final providers = List.of(_providers);
-      for (var item in providers) {
-        item.handleRefresh();
-      }
-    } catch (e, s) {
-      Log.e('$e\n$s');
-    }
-    _refreshing = false;
-    markDirty();
-  }
 }
 
 /// A [Ref] that is weak by construction.
@@ -270,10 +261,10 @@ mixin RefProviderMixin on Ref {
 /// provider alive, and the provider turns itself into a weak holder once no
 /// reader is left.
 ///
-/// It keeps the same `_providers` list every ref does, so [refresh] works:
-/// it reaches every provider this handle read, then lands in a no-op
-/// [markDirty] — a weak reader has no local rebuild to trigger.
-final class WeakRef extends Ref with RefProviderMixin {
+/// It keeps the same `_providers` list every ref does, so [dispose] can drop
+/// every edge this handle read; [invalidate] is otherwise a no-op — a weak
+/// reader has no local rebuild to trigger.
+final class WeakRef extends Ref with RefProvidersMixin {
   new({super.debugLabel}) : super(isTempRef: false);
 
   @override
@@ -297,9 +288,9 @@ final class WeakRef extends Ref with RefProviderMixin {
 
 /// The ref a [ProviderContainerManager] hands out for one element.
 ///
-/// Weak like [WeakRef] — it never pins a provider — but [markDirty] rebuilds
+/// Weak like [WeakRef] — it never pins a provider — but [invalidate] rebuilds
 /// that element, which is what `creator.watch(context)` relies on.
-final class ElementRef extends Ref with RefProviderMixin {
+final class ElementRef extends Ref with RefProvidersMixin {
   new(this.element) : super(isTempRef: false);
 
   final WeakReference<Element> element;
@@ -308,9 +299,9 @@ final class ElementRef extends Ref with RefProviderMixin {
   bool get isWeakRef => true;
 
   @override
-  void markDirty() {
+  void invalidate() {
     if (_disposed) return;
-    super.markDirty();
+    super.invalidate();
     final target = element.target;
     if (target != null && target.mounted) target.markNeedsBuild();
   }
@@ -328,7 +319,7 @@ final class TempRef extends Ref {
   bool get hasProviders => false;
 
   @override
-  void dependOn(RefListenerMixin provider) {
+  void dependOn(RefListenableMixin provider) {
     provider.onTempRead();
   }
 }
@@ -343,10 +334,10 @@ final class ProviderRefParams<P> extends ProviderRef {
 }
 
 /// A [Ref] that belongs to a container: it registers itself to one
-/// [ProviderContainerManager], which lets a container refresh reach every ref
+/// [ProviderContainerManager], which lets a container invalidate reach every ref
 /// below it.
 final class ProviderRef extends Ref
-    with RefProviderMixin, ProviderContainerMixin {
+    with RefProvidersMixin, ProviderContainerMixin {
   new _inner({required this.onChanged, super.debugLabel}) : super();
 
   final VoidCallback onChanged;
@@ -363,9 +354,9 @@ final class ProviderRef extends Ref
   }
 
   @override
-  void markDirty() {
+  void invalidate() {
     if (_disposed) return;
-    super.markDirty();
+    super.invalidate();
     try {
       onChanged();
     } catch (_) {}
@@ -379,253 +370,15 @@ final class ProviderRef extends Ref
     }
   }
 
+  @override
+  void invalidateAll() {
+    invalidate();
+  }
+
   /// Leaves the manager first, then closes like [Ref.dispose].
   @override
   void dispose() {
     detachManager();
     super.dispose();
-  }
-}
-
-/// Anything that can be attached to a [ProviderContainerManager].
-///
-/// Owners ([NotifyScope.provider]) and nested containers
-/// (a [ProviderContainer] subtree, a [RouteNode]) register themselves here so a
-/// refresh can reach them, and leave again when they close.
-mixin ProviderContainerMixin {
-  ProviderContainerManager? _manager;
-
-  static ProviderContainerManager of(BuildContext? context) {
-    return ProviderContainerManager.of(context) ??
-        NRouter.getContainer(context) ??
-        ProviderContainerManager.global;
-  }
-
-  void refresh();
-
-  /// Registers this to [manager]. Idempotent, and skipped for weak refs because
-  /// a weak reader has no lifetime to clean up.
-  void attachManager(ProviderContainerManager manager) {
-    if (identical(manager, this)) return;
-    if (_manager != null) return;
-    manager._addContainer(this);
-    _manager = manager;
-  }
-
-  void detachManager() {
-    _manager?._removeContainer(this);
-    _manager = null;
-  }
-}
-
-/// A container that fans a refresh out to every ref registered to it.
-///
-/// [global] is the root every [ProviderContainer] hangs off; each widget
-/// subtree gets its own instance so a rebuild stays scoped.
-final class ProviderContainerManager
-    with ProviderContainerMixin, ContextManager {
-  new({this.debugLabel});
-  final String? debugLabel;
-  static final global = ProviderContainerManager();
-  bool get hasContainers => _containers.isNotEmpty;
-
-  /// Everything registered to this manager. It only holds their identity: each
-  /// one leaves on its own, through [detachManager] or `dispose`.
-  final _containers = <ProviderContainerMixin>{};
-
-  void _addContainer(ProviderContainerMixin container) {
-    if (identical(container, this)) return;
-    _containers.add(container);
-  }
-
-  void _removeContainer(ProviderContainerMixin container) {
-    if (identical(container, this)) return;
-    _containers.remove(container);
-  }
-
-  var _refreshing = false;
-
-  /// Refreshes every registered ref first, then its own providers through
-  /// [RefProviderMixin.refresh].
-  @override
-  void refresh() {
-    if (_refreshing) return;
-    _refreshing = true;
-    try {
-      final containers = List.of(_containers);
-
-      for (var container in containers) {
-        container.refresh();
-      }
-    } catch (e, s) {
-      Log.e('$e\n$s');
-    }
-    _refreshing = false;
-  }
-
-  /// A nested manager (a [ProviderContainer] subtree, a [RouteNode]) leaves its
-  /// parent first, then disposes like [Ref.dispose].
-  var _disposed = false;
-  void dispose() {
-    _disposed = true;
-    detachManager();
-    clearContext();
-  }
-
-  @override
-  bool get isWeakRef => _disposed;
-
-  /// One element, one weak ref that can rebuild it. A plain [Ref] never
-  /// reaches the element, so a provider recreate would leave the widget stale.
-
-  /// The manager exposed by the nearest enclosing [ProviderContainer].
-  static ProviderContainerManager? of(BuildContext? context) {
-    return context
-        ?.getInheritedWidgetOfExactType<_ProviderContainerScope>()
-        ?.container;
-  }
-}
-
-/// Creates a [ProviderContainerManager] for its subtree and registers it to
-/// [ProviderContainerManager.global], so a global refresh still reaches it.
-class ProviderContainer extends StatefulWidget {
-  const new({super.key, required this.child});
-  final Widget child;
-  @override
-  State<ProviderContainer> createState() => _ProviderContainerState();
-}
-
-class _ProviderContainerState extends State<ProviderContainer> {
-  late final container = ProviderContainerManager();
-
-  @override
-  void initState() {
-    ProviderContainerManager.global._addContainer(container);
-    super.initState();
-  }
-
-  @override
-  void dispose() {
-    ProviderContainerManager.global._removeContainer(container);
-    container.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return _ProviderContainerScope(container: container, child: widget.child);
-  }
-}
-
-/// Exposes the subtree's manager, see [ProviderContainerManager.of].
-class _ProviderContainerScope extends InheritedWidget {
-  const new({required super.child, required this.container});
-  final ProviderContainerManager container;
-  @override
-  bool updateShouldNotify(covariant _ProviderContainerScope oldWidget) {
-    return container != oldWidget.container;
-  }
-}
-
-final class ElementKey {
-  new(this.key);
-  final int key;
-
-  @override
-  int get hashCode => key;
-
-  @override
-  bool operator ==(Object other) {
-    if (other is! ElementKey) return false;
-    return key == other.key;
-  }
-}
-
-final class ElementValue {
-  new(this.element, this.ref);
-  final WeakReference<Element> element;
-  final Ref ref;
-  Object? info;
-}
-
-mixin ContextManager {
-  final _weakRefs = <ElementKey, ElementValue>{};
-
-  late final _finalizer = Finalizer(_removeIfUnmounted);
-
-  void _removeIfUnmounted(ElementKey key) {
-    _weakRefs.remove(key);
-  }
-
-  bool get isWeakRef;
-
-  ElementValue create(Element element) {
-    final weak = WeakReference(element);
-    return .new(weak, ElementRef(weak));
-  }
-
-  Ref attach(BuildContext context, Object debugObj) {
-    if (!context.mounted) return .weakRef();
-
-    if (context is! Element) {
-      Log.e('error: $context must a Element.');
-      return .weakRef();
-    }
-
-    final key = ElementKey(identityHashCode(context));
-
-    final v = _weakRefs.putIfAbsent(key, () {
-      _finalizer.attach(context, key, detach: key);
-
-      final value = create(context);
-      if (noplogEnabled) {
-        ModalRoute? page;
-        if (WidgetsBinding.instance.schedulerPhase != .persistentCallbacks) {
-          page = ModalRoute.of(context);
-        }
-        final info = "${page?.settings.name} ${key.key} $debugObj";
-        value
-          ..info = info
-          ..ref.debugInfo ??= info;
-      }
-      return value;
-    });
-
-    return v.ref;
-  }
-
-  void update() {
-    // Snapshot the keys: dropping a dead entry below mutates the map, and a
-    // listener may attach (`putIfAbsent`) or drop an element while the walk is
-    // still running. Both would invalidate a live iterator.
-    for (final key in _weakRefs.keys.toList()) {
-      final value = _weakRefs[key];
-      if (value == null) continue;
-
-      final element = value.element.target;
-      if (element == null || !element.mounted) {
-        _weakRefs.remove(key);
-        _finalizer.detach(key);
-        continue;
-      }
-
-      element.markNeedsBuild();
-    }
-  }
-
-  void clearContext() {
-    final keys = _weakRefs.keys.toList();
-    assert(() {
-      if (!noplogEnabled) return true;
-      for (var item in _weakRefs.values) {
-        nopLog.w('clear: ${item.info}');
-      }
-      return true;
-    }());
-
-    _weakRefs.clear();
-    for (var key in keys) {
-      _finalizer.detach(key);
-    }
   }
 }

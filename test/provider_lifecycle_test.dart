@@ -22,7 +22,7 @@ final class Box extends ProviderBase {
 }
 
 /// A fresh cache per case, so the creator's entries never leak between tests.
-InstanceCreator<Box, void> newBox() => InstanceCreator<Box, void>((ref) => Box());
+InstanceCreator<Box> newBox() => InstanceCreator<Box>((ref) => Box());
 
 void main() {
   setUp(() {

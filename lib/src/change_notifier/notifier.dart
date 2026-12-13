@@ -1,0 +1,382 @@
+part of 'notifier_scope.dart';
+
+mixin NotifierRefMixin on RefNodeMixin<ProviderRef> {
+  @override
+  ProviderRef createChildRef() =>
+      ProviderRef._inner(onChanged: handleInvalidated);
+
+  /// The value changed: rebuild the elements watching it first, then walk the
+  /// dependents.
+  ///
+  /// Deliberately not routed through [ProviderRef.invalidate]: that one ends in
+  /// `onChanged` -> [handleInvalidated], and a notifier that re-enters its own
+  /// dirty path on every publish (`NotifierRef` recomputing) would never settle.
+  void notifyListeners() {
+    childRef.update();
+    markNeedsRecreate();
+  }
+
+  void dispose() {
+    if (_closed) return;
+    _closed = true;
+    closeNode();
+  }
+
+  var _closed = false;
+
+  @override
+  bool get isClosed => _closed;
+
+  @override
+  void onDependentsChanged() {}
+
+  @override
+  void onTempRead() {}
+
+  /// A one-shot read tells a node nothing, so there is no object to drop.
+  @override
+  void onNoDependents() {}
+}
+
+mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
+  Duration get retryDuration;
+
+  var _isDirty = true;
+
+  /// An upstream this node read has changed: mark dirty and queue a recompute.
+  ///
+  /// This is only the inbound half. Publishing to the node's own readers is
+  /// [NotifierRefMixin.notifyListeners]' job, which runs after the recompute and
+  /// goes through [markNeedsRecreate] like any other node.
+  ///
+  /// A node that is already dirty swallows the change: either a recompute is
+  /// queued already, or the node is in its error state — a failure leaves
+  /// `_isDirty` true, so an upstream change does not arm a retry here and the
+  /// node stays on its [retryDuration] cadence (or recomputes on the next read).
+  @override
+  void handleInvalidated() {
+    if (_closed) return;
+    if (_isDirty) return;
+    _isDirty = true;
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    _isError = false;
+
+    // The edge list is not consulted here: a node that reads nothing still has
+    // to recompute when it is invalidated, and a builder that reads conditionally
+    // re-record its edges when it runs again.
+    _schedule();
+  }
+
+  var _isError = false;
+
+  void _setError() {
+    _isError = true;
+    _retryFuture();
+  }
+
+  Completer<T>? _retryCompleter;
+  Object? _error;
+
+  /// Held by the retry timer instead of `this`.
+  ///
+  /// A timer's callback is rooted by the event loop, so closing over the node
+  /// would keep a failing [NotifierRefAsync] alive forever: every failure arms
+  /// another timer. The timer only carries this weak handle, so a node nobody
+  /// references any more is still collectable and the timer becomes a no-op.
+  late final _weakSelf = WeakReference<NotifierScopeRefMixin<T>>(this);
+
+  Future<T>? _retryFuture() {
+    if (!_isError) return null;
+    if (isClosed) return null;
+
+    final timer = _retryTimer;
+    if (timer == null || !timer.isActive) {
+      _retryTimer?.cancel();
+      _retryTimer = _armWeakRetry(retryDuration, _weakSelf);
+    }
+
+    if (_retryCompleter case var c?) {
+      return c.future;
+    }
+    final c = _retryCompleter = Completer<T>.sync();
+    // The retry future is handed to whoever asks, but a node dropped while
+    // retrying has no listener left. `ignore` marks it handled so a failure
+    // does not surface as an unhandled async error; real listeners still get it.
+    c.future.ignore();
+    return c.future;
+  }
+
+  void _completeValue(T v) {
+    if (_retryCompleter case var c? when !c.isCompleted) {
+      c.complete(v);
+    }
+    _error = null;
+    _retryCompleter = null;
+  }
+
+  void _completeError(Object e, StackTrace s) {
+    if (_retryCompleter case var c? when !c.isCompleted) {
+      c.completeError(e, s);
+      _error = e;
+    }
+
+    _retryCompleter = null;
+  }
+
+  Timer? _retryTimer;
+  void _schedule() {
+    if (!_isDirty) return;
+    if (_scheduled) return;
+    _scheduled = true;
+
+    if (_isError) {
+      _retryFuture();
+      return;
+    }
+
+    _retryTimer?.cancel();
+    scheduleMicrotask(_recompute);
+  }
+
+  var _generation = 0;
+
+  Object _nextGeneration() {
+    _generation += 1;
+    return _generation;
+  }
+
+  var _scheduled = false;
+
+  /// Runs the builder with this node's own ref as the current reader, so a
+  /// `.value` inside it records the same edge `hold(ref)` would.
+  ///
+  /// Only the synchronous part of the builder is covered: reads after an
+  /// `await` happen outside the scope and do not subscribe.
+  dynamic _runScoped() {
+    _readers.add(childRef);
+    try {
+      return run();
+    } finally {
+      _readers.removeLast();
+    }
+  }
+
+  void _recompute() async {
+    _scheduled = false;
+    if (!_isDirty) return;
+
+    if (isClosed) return;
+    _compute();
+  }
+
+  void _compute() async {
+    final gen = _nextGeneration();
+    _isError = false;
+    _isDirty = false;
+    try {
+      final valueOrAsync = _runScoped();
+      assert(valueOrAsync is Future<T> || valueOrAsync is T, T);
+
+      T? value;
+      if (valueOrAsync case Future<T> v) {
+        value = await v;
+      } else if (valueOrAsync case T v) {
+        value = v;
+      }
+
+      if (gen == _generation) {
+        _value = value;
+        _error = null;
+        _isDirty = false;
+      }
+      _completeValue(_value ?? value as T);
+      notifyListeners();
+    } catch (e, s) {
+      if (gen == _generation) {
+        _setError();
+        _isDirty = true;
+      }
+      _completeError(e, s);
+    }
+  }
+
+  /// Computes right now instead of on the next microtask.
+  ///
+  /// Only a synchronous node uses it: `NotifierRef<T>.value` is typed `T`, so a
+  /// first read that returned `null` and left the work to a microtask would
+  /// hand a `null` to a non-nullable getter.
+  T _computeSync() {
+    _scheduled = false;
+    final gen = _nextGeneration();
+    _isError = false;
+    _isDirty = false;
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    try {
+      final value = _runScoped() as T;
+      if (gen == _generation) {
+        _value = value;
+        _error = null;
+        _completeValue(value);
+      }
+      notifyListeners();
+      return value;
+    } catch (e, s) {
+      if (gen == _generation) {
+        _setError();
+        _isDirty = true;
+      }
+      _completeError(e, s);
+      rethrow;
+    }
+  }
+
+  T? get value {
+    _autoHold();
+    return _peek;
+  }
+
+  T? get _peek {
+    if (_value case T v when !_isDirty) {
+      return v;
+    }
+
+    if (!_scheduled && _isDirty) {
+      _schedule();
+    }
+
+    return _value;
+  }
+
+  T? watch(BuildContext context) {
+    assert(context.mounted && context is Element, Log.w(context));
+    childRef.attach(context, this);
+    return _peek;
+  }
+
+  T? hold(Ref ref) {
+    mount(ref);
+    return _peek;
+  }
+
+  T? _value;
+
+  dynamic run();
+}
+
+class NotifierRefAsync<T>
+    with
+        RefListenableMixin,
+        RefNodeMixin<ProviderRef>,
+        NotifierRefMixin,
+        NotifierScopeRefMixin<T> {
+  new(this.builder, {this.retryDuration = const .new(seconds: 5)});
+
+  final Future<T> Function(Ref ref) builder;
+
+  @override
+  final Duration retryDuration;
+
+  Future<T>? _pending;
+
+  Future<T> get valueAsync {
+    _autoHold();
+    return _readAsync();
+  }
+
+  Future<T> _readAsync() {
+    if (_value case T v when !_isDirty) {
+      return Future.syncValue(v);
+    }
+
+    if (_pending case var v?) {
+      return v;
+    }
+
+    if (_retryFuture() case var v?) {
+      return v;
+    }
+
+    _isError = false;
+    _isDirty = false;
+    final gen = _nextGeneration();
+
+    final call = _runScoped() as Future<T>;
+    return _pending = call
+      ..then<void>(
+        (v) {
+          if (gen == _generation) {
+            _pending = null;
+            _value = v;
+            _error = null;
+            _isDirty = false;
+            _completeValue(v);
+          }
+        },
+        onError: (Object e, StackTrace s) {
+          // `catchError` would need to return a `T`, which a failure cannot do;
+          // `then(onError:)` is the only shape that handles an error without
+          // inventing a value.
+          if (gen == _generation) {
+            _pending = null;
+            _setError();
+            _isDirty = true;
+          }
+        },
+      );
+  }
+
+  @override
+  Future<T> run() {
+    return builder(childRef);
+  }
+}
+
+class NotifierRef<T>
+    with
+        RefListenableMixin,
+        RefNodeMixin<ProviderRef>,
+        NotifierRefMixin,
+        NotifierScopeRefMixin<T> {
+  new(this.builder, {this.retryDuration = const .new(seconds: 5)});
+
+  final T Function(Ref ref) builder;
+  @override
+  final Duration retryDuration;
+
+  @override
+  T get value {
+    _autoHold();
+    return _readNow();
+  }
+
+  T _readNow() {
+    if (_error case var error?) {
+      throw error;
+    }
+    // A stale read computes now: the `T` below must never be a failed null
+    // cast. A microtask that was already scheduled finds `_isDirty` cleared and
+    // returns without doing the work twice.
+    if (_isDirty) return _computeSync();
+    return _peek as T;
+  }
+
+  @override
+  T watch(BuildContext context) {
+    assert(context.mounted && context is Element, Log.w(context));
+    childRef.attach(context, this);
+    return _readNow();
+  }
+
+  @override
+  T hold(Ref ref) {
+    mount(ref);
+    return _readNow();
+  }
+
+  @override
+  T run() {
+    return builder(childRef);
+  }
+}

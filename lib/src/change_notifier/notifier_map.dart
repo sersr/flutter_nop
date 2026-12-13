@@ -101,7 +101,8 @@ extension type NotifierMap<K, V>(ValueListenableRefMixin<Map<K, V>> target)
   }
 
   void removeWhere(bool Function(K key, V value) test) {
-    value.removeWhere(test);
+    _value.removeWhere(test);
+    notify();
   }
 
   V update(K key, V Function(V value) update, {V Function()? ifAbsent}) {
@@ -111,6 +112,7 @@ extension type NotifierMap<K, V>(ValueListenableRefMixin<Map<K, V>> target)
   }
 
   void updateAll(V Function(K key, V value) update) {
-    value.updateAll(update);
+    _value.updateAll(update);
+    notify();
   }
 }

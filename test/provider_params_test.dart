@@ -42,7 +42,7 @@ void main() {
 
   test('withoutRef：InstanceCreator 不接 ref，读的是同一个对象', () {
     var runs = 0;
-    final creator = InstanceCreator<Box, void>.withoutRef(() {
+    final creator = InstanceCreator<Box>.withoutRef(() {
       runs++;
       return Box(runs);
     });

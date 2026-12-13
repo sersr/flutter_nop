@@ -26,7 +26,7 @@ void main() {
 
   test('node 产物的 refresh 不会重建', () {
     var created = 0;
-    final creator = InstanceCreator<ValueNotifierRef<int>, void>((ref) {
+    final creator = InstanceCreator<ValueNotifierRef<int>>((ref) {
       created++;
       return ValueNotifierRef(0)..hold(ref);
     });
@@ -38,7 +38,7 @@ void main() {
   });
 
   test('工厂里误 hold 自身 ref 不会留下自依赖', () {
-    final creator = InstanceCreator<ValueNotifierRef<int>, void>(
+    final creator = InstanceCreator<ValueNotifierRef<int>>(
       (ref) => ValueNotifierRef(0)..hold(ref),
     );
     final node = creator.read();
@@ -47,7 +47,7 @@ void main() {
 
   testWidgets('node 的 .value 仍自动订阅，且只重建一次', (tester) async {
     var created = 0;
-    final creator = InstanceCreator<ValueNotifierRef<int>, void>((ref) {
+    final creator = InstanceCreator<ValueNotifierRef<int>>((ref) {
       created++;
       return ValueNotifierRef(0)..hold(ref);
     });
@@ -77,12 +77,12 @@ void main() {
 
   testWidgets('有 ref 时跨 grace 不释放', (tester) async {
     var created = 0;
-    final creator = InstanceCreator<ValueNotifierRef<int>, void>((ref) {
+    final creator = InstanceCreator<ValueNotifierRef<int>>((ref) {
       created++;
       return ValueNotifierRef(0);
     });
 
-    final ref = Ref.providerRef(onChanged: () {});
+    final ref = Ref.weakRef();
     final node = creator.hold(ref).value;
     expect(created, 1);
 
@@ -94,7 +94,7 @@ void main() {
 
   testWidgets('最后一个 ref 离开后过 grace 释放，再读会重建', (tester) async {
     var created = 0;
-    final creator = InstanceCreator<ValueNotifierRef<int>, void>((ref) {
+    final creator = InstanceCreator<ValueNotifierRef<int>>((ref) {
       created++;
       return ValueNotifierRef(0);
     });

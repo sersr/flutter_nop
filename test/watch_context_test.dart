@@ -11,7 +11,7 @@ void main() {
   testWidgets('provider 通过 hold(ref) 读 notifier，值变化后重建并刷新元素', (tester) async {
     final notifier = StrongValueNotifier(0);
     var created = 0;
-    final creator = InstanceCreator<Box, void>((ref) {
+    final creator = InstanceCreator<Box>((ref) {
       created++;
       return Box(ValueListenableRef<int>(notifier).hold(ref));
     });
@@ -40,7 +40,7 @@ void main() {
   testWidgets('ProviderHandle.watch 也刷新元素', (tester) async {
     final notifier = StrongValueNotifier(0);
     var created = 0;
-    final creator = InstanceCreator<Box, void>((ref) {
+    final creator = InstanceCreator<Box>((ref) {
       created++;
       return Box(ValueListenableRef<int>(notifier).hold(ref));
     });

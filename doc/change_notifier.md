@@ -15,20 +15,21 @@ Everything described here lives in `lib/src/change_notifier/`.
 
 | Piece | File | Responsibility |
 | --- | --- | --- |
-| `ValueNotifierRef` / `ValueListenableRef` / `AList` / `AMap` | `notifier_scope.dart`, `notifier_list.dart`, `notifier_map.dart` | observable state |
-| `NotifierRef` / `NotifierRefAsync` | `notifier_scope.dart` | derived (computed) state |
-| `NotifyScope` (`.ns`) | `notifier_scope.dart` | the element that owns a `ProviderRef` and rebuilds |
-| `RefListenerMixin` / `RefNodeMixin` | `ref.dart`, `notifier_scope.dart` | dependents, cascade, the node's own `childRef` |
-| `ProviderMixin` + `_ProviderSlotMixin` + `_ProviderInstance` | `provider.dart` | instance lifetime on the provider side |
-| `CreatorMixin` / `InstanceCreator` / `InstanceCreatorParams` | `provider.dart` | cache + factory + read API + cycle detection |
+| `ValueNotifierRef` / `ValueListenableRef` / `AList` / `AMap` | `value_notifier.dart`, `notifier_list.dart`, `notifier_map.dart` | observable state |
+| `NotifierRef` / `NotifierRefAsync` | `notifier.dart` | derived (computed) state |
+| `NotifyScope` (`.ns`) | `notify_scope.dart` | the element that owns a `ProviderRef` and rebuilds |
+| `RefListenableMixin` / `RefNodeMixin` | `ref.dart`, `ref_node.dart` | dependents, cascade, the node's own `childRef` |
+| `ProviderMixin` + `_InstanceSlotMixin` + `_ProviderInstance` | `provider.dart` | instance lifetime on the provider side |
+| `CreatorMixin` / `InstanceCreator` / `InstanceCreatorParams` | `provider_creator.dart` | cache + factory + read API + cycle detection |
 | `ProviderHandle` | `provider.dart` | lazy provider handle: `value` / `watch` / `refresh` / `dispose` |
+| `CreationFrame` / `CircularDependencyError` / `ProviderNotReadyError` | `provider_error.dart` | creation cycle detection and errors |
 | `Ref` / `WeakRef` / `ProviderRef` / `ElementRef` / `TempRef` | `ref.dart` | the reader handle |
-| `ProviderContainerManager` | `ref.dart` | refresh fan-out per subtree / globally |
+| `ProviderContainerManager` | `provider_container.dart` | invalidate fan-out per subtree / globally |
 | `RouteNode` | `route_node.dart` | one ref (container) per route |
 
 Contents: [1 reading](#1-reading) · [2 notifiers](#2-notifiers) ·
 [3 derived](#3-derived-state) · [4 providers](#4-providers) ·
-[5 lifecycle](#5-lifecycle) · [6 refresh](#6-refresh) ·
+[5 lifecycle](#5-lifecycle) · [6 refresh and invalidate](#6-refresh-and-invalidate) ·
 [7 containers](#7-containers-and-routes) · [8 gotchas](#8-gotchas)
 
 ## 1. Reading
@@ -83,23 +84,26 @@ Widget buildCounter() {
 final count = 0.val;            // ValueNotifierRef<int>, initial value 0
 final maybe = 'x'.valN;         // ValueNotifierRef<String?>
 final empty = 'x'.valInitNull;  // ValueNotifierRef<String?> starting at null
-final items = <String>[].val;   // AList<String>
-final index = <String, int>{}.val; // AMap<String, int>
+final items = <String>[].val.aList;    // AList<String>
+final index = <String, int>{}.val.aMap; // AMap<String, int>
 ```
 
 `ValueNotifierRef` is a node with its own value: `value = v` publishes (watched
 elements first, then dependents). `AList` / `AMap` are extension types over it
-and call `notify()` after every mutation:
+and notify after a mutation — most mutators publish unconditionally, so
+`addAll([])` still notifies; the ones that compare first (`clear()` on an empty
+list, `remove()` of a missing element, `AMap[]=` with an identical value) stay
+silent.
 
 ```dart
-final items = <String>[].val;
+final items = <String>[].val.aList;
 items.add('a');     // publishes
 items[0] = 'b';     // publishes
 items.notify();     // publish without a change, the owner's "force" switch
 ```
 
-`AList` / `AMap` mutate first and publish unconditionally, so `addAll([])` still
-notifies. That is deliberate.
+Mutators publish as part of the mutation, not before it, so a listener always
+sees the new value. `addAll([])` and a no-op `sort()` still notify on purpose.
 
 ### value and its scope
 
@@ -158,9 +162,11 @@ late final ipInfo = ((Ref ref) async {
 `valueAsync`, and retries a failed computation after `retryDuration`.
 
 A recompute is scheduled in a microtask, so several source changes in one frame
-recompute once; reading `value` while stale computes right away instead of
-waiting for that microtask. `watch(context)` rebuilds the element that draws the
-value; `hold(ref)` publishes into another node.
+recompute once; reading `value` on a synchronous node while stale computes right
+away instead of waiting for that microtask. `NotifierRefAsync.value` only returns
+the cached value, so use `valueAsync` when the fresh one is needed now.
+`watch(context)` rebuilds the element that draws the value; `hold(ref)` publishes
+into another node.
 
 An owner must call `dispose()`: a derived node holds edges on everything it read
 and, for the async one, up to one timer. There is no manager that does it for
@@ -170,23 +176,30 @@ you (see [8](#8-gotchas)).
 
 A provider is a lazily created object identified by `(group, key ?? params)`.
 The factory receives the provider's own ref, so it can read other nodes and
-record a provider-to-provider edge. `ProviderBase` is the exception: it is
-constructed **without** the ref, and the instance cannot reach it — inside the
-instance a controller reads through its own `ref`, which lives exactly as long as
-the object and never rebuilds it. Dependencies that should rebuild the provider
-belong in the factory; a controller that only needs to *react* owns a
-`Ref.providerRef(onChanged: ...)`.
+record a provider-to-provider edge. `ProviderBase` is the exception: the factory
+gets the ref, but the instance is constructed without it, so the instance cannot
+reach that ref. Inside the instance a controller reads through its own `ref`,
+which lives exactly as long as the object and never rebuilds it. Dependencies
+that should rebuild the provider belong in the factory; a controller that only
+needs to *react* owns a `Ref.providerRef(onChanged: ...)`.
+
+The constructor body still runs inside the factory's read scope, so a `.value`
+read there subscribes the slot — go through `ref` when that edge is not wanted.
 
 ```dart
 final class SettingController extends ProviderBase {
-  SettingController() : flag = Flag.provider.hold(ref).value;
-  final ValueNotifierRef<bool> flag;
+  SettingController() {
+    flag = Flag.provider.hold(ref).value;
+  }
+  late final ValueNotifierRef<bool> flag;
   static final provider = InstanceCreator((ref) => SettingController());
 }
 
 final class ConfigController extends ProviderBase {
-  ConfigController() : settings = SettingController.provider.hold(ref).value;
-  final SettingController settings;
+  ConfigController() {
+    settings = SettingController.provider.hold(ref).value;
+  }
+  late final SettingController settings;
   static final provider = InstanceCreator((ref) => ConfigController());
 }
 ```
@@ -194,20 +207,20 @@ final class ConfigController extends ProviderBase {
 A value provider can depend on another provider, or on a notifier:
 
 ```dart
-final derived = InstanceCreator<int, void>(
+final derived = InstanceCreator<int>(
   (ref) => Other.provider.hold(ref).value * count.hold(ref),
 );
 ```
 
 A factory that declares no edge has no use for the ref, so it can skip it —
-`InstanceCreator<T, void>.withoutRef(T Function())`, and for the parameterised
+`InstanceCreator<T>.withoutRef(T Function())`, and for the parameterised
 form `InstanceCreatorParams<T, P>.withoutRef(T Function(P params))`, where the
 params still pick the cache key. The provider then never rebuilds itself; what
 its methods read later goes through its own `ProviderBase.ref` or `read()`.
 
 ### Node products
 
-When `T` is a live node (a `RefListenerMixin`: `NotifierRef`, `NotifierRefAsync`,
+When `T` is a live node (a `RefListenableMixin`: `NotifierRef`, `NotifierRefAsync`,
 `ValueNotifierRef`, `ValueListenableRef`, and anything built on them), the slot
 is a per-key holder. The node owns its change graph — it recomputes itself and
 notifies the refs and elements watching it — so the slot never rebuilds it and
@@ -228,15 +241,17 @@ What that means in practice:
 - a node read inside the factory only feeds the initial value: the edges the
   factory recorded are dropped when it returns, and `..hold(ref)` on the product
   stays inert instead of recreating the node on every change;
-- `refresh()` on such a creator only logs and returns — refresh the node instead
-  (`node.refresh()`, or rebuild it from its own inputs);
+- `refresh()` on such a creator only logs and returns — the product rebuilds
+  itself, so publish through the node (`node.refresh()` forces one notify);
 - once released, the next read builds a **new** node from the same factory, so a
   place that keeps a node around must also keep a ref on it (`hold`/`watch`);
-  a node kept without a ref will silently become a stale copy;
+  a node kept without a ref keeps working on its own, but it is no longer the one
+  the slot hands out;
 - the slot itself is not closed and the node is not disposed on release — an
   outside holder keeps working, it is just no longer the cached one;
-- `ProviderBase` is **not** a node (it is `StrongNotifierMixin`): it keeps the
-  rebuild lifecycle, `onInit`/`onDispose`, and the grace timers.
+- `ProviderBase` is **not** a node (`StrongProviderBase` is the one that adds
+  `StrongNotifierMixin`): it keeps the rebuild lifecycle, `onInit`/`onDispose`,
+  and the grace timers.
 
 ### Reading a provider
 
@@ -265,7 +280,7 @@ one `Ref`.
 | --- | --- |
 | `value` | reads through the handle's ref, recording the dependency |
 | `watch(context)` | attaches the handle's ref to the element, then reads |
-| `refresh()` | refreshes that one provider |
+| `refresh()` | rebuilds that one provider once |
 | `addListener` / `removeListener` | listen to that provider being recreated |
 | `dispose()` | closes the handle's ref |
 
@@ -290,7 +305,7 @@ one instance.
 
 ### Cycle detection
 
-`_runFactory` keeps a `List<CreationFrame>` in the zone. Asking for a
+`_runCreatorFactory` keeps a `List<CreationFrame>` in the zone. Asking for a
 provider that is already on the list throws `CircularDependencyError` with a
 stack of `provider + call position` (the first frame outside `flutter_nop` is
 kept, and in release mode the position is omitted). Accessing a provider that
@@ -306,7 +321,7 @@ A provider instance is created on first access and lives in the creator's cache.
 - **`Ref.tempRef()`**: registers nothing. It still counts as a read — see the
   timers below.
 
-`RefListenerMixin` owns the dependents in one map: `_weakRefs` is keyed by
+`RefListenableMixin` owns the dependents in one map: `_weakRefs` is keyed by
 `Ref._cacheKey` and holds a `WeakReference<Ref>`; `_weakRefFinalizer` drops the
 entry once that ref is collected. `_InstanceSlotMixin` owns the holder, which is
 always in exactly one state:
@@ -344,14 +359,14 @@ and the old one is closed on the spot: `close()`, `onDispose`, then its own `ref
 drops the edges it read through. So its readers always end up on the object that
 is currently in the slot.
 
-- GC only empties the weak slot. `_onWeakGone(gen)` clears `_weak` and closes the
-  slot only when nothing depends on it any more; whether a provider closes is
-  timer-driven, never GC-driven, which is also what makes the lifecycle testable
-  without waiting for a collection.
-- Each attach builds its own `Finalizer`, closing over the generation `_gen`
-  (bumped by every `_build`), so a callback from an older object returns
-  without touching the current one. `_build` detaches before it replaces the
-  object, for the same reason.
+- GC only empties the weak slot. `_onWeakCollected(gen)` clears `_weakSlot` and
+  closes the slot only when nothing depends on it any more; whether a provider
+  closes is timer-driven, never GC-driven, which is also what makes the
+  lifecycle testable without waiting for a collection.
+- Each attach builds its own `Finalizer`, closing over the generation
+  `_generation` (bumped by every `_build`), so a callback from an older object
+  returns without touching the current one. `_build` detaches before it
+  replaces the object, for the same reason.
 - Reads never create through the lifecycle helpers: `_peek` returns the
   reachable object or `null`, so the dispose path cannot run a factory for an
   object nobody asked for. `_build` refuses to run on a closed slot, and a read
@@ -373,10 +388,10 @@ alive.
 | ref | created by | who closes it |
 | --- | --- | --- |
 | `WeakRef` | `Ref.weakRef()` | nobody, the entry goes away with the ref |
-| `ProviderRef` | `.ns` provider builder, `RouteNode`, `ProviderContainer`, `ProviderBase.ref` | its owner, see below |
+| `ProviderRef` | `.ns` provider builder, `RouteNode`, `ProviderBase.ref` | its owner, see below |
 | `ElementRef` | `creator.watch(context)`, `ProviderHandle.watch` | the element / its finalizer |
 
-`ProviderRef` has a lifetime, but only for **refresh registration** and for
+`ProviderRef` has a lifetime, but only for **invalidate registration** and for
 telling its owner to rebuild; it does not pin a provider:
 
 - `.ns` provider builder → the element calls `clearListeners()` before every
@@ -391,30 +406,38 @@ A `Ref` you construct yourself is yours to `dispose()`: that drops its dependenc
 edges and tells the provider one reader is gone. Owners call exactly the same
 `dispose()` — there is no separate close path, and a second call is a no-op.
 
-## 6. Refresh
+## 6. Refresh and invalidate
 
-Refresh means "re-run the hooks of everything below", not "recreate":
+Two different things, and only one of them is about providers:
 
 ```dart
-SettingController.provider.refresh();       // one provider
-ref.refresh();                              // every node this ref reads
-ProviderContainerManager.global.refresh();   // whole app
+SettingController.provider.refresh();         // rebuild that one provider
+node.refresh();                               // publish the node again
+ref.invalidate();                             // rebuild the element this ref owns
+ProviderContainerManager.global.invalidateAll(); // every element in the scope
 ```
 
-A node's `handleRefresh` detaches the edges it recorded and marks itself dirty,
-so the next build or recompute records them again against the live objects.
-`_ProviderInstance` additionally runs `onRefresh` on the live object, and never
-builds one.
+`ref.invalidate()` is the same thing every ref does when an upstream changes:
+notify its listeners, rebuild the element it is attached to, and — for a
+`ProviderRef` — call its `onChanged`. It never reaches the providers this ref
+read; a read is only an edge the provider uses to push changes back.
 
-`ProviderContainerManager` fans the call out to every registered ref, so a
-`ProviderContainer` subtree or a `RouteNode` can be refreshed in isolation.
+`invalidateAll()` is the bulk form: a `ProviderContainer` subtree or a
+`RouteNode` re-reads its whole screen without touching any provider object.
+
+`creator.refresh()` / `handle.refresh()` is the only call that forces a provider
+to rebuild. `_ProviderInstance.refresh()` runs `onRefresh` on the live object
+first, then goes through `handleInvalidated`, i.e. the same path an upstream
+change takes: rebuild, compare ([recreateUnchanged]), notify the readers. A node
+product is never rebuilt — the node owns its own graph.
 
 ## 7. Containers and routes
 
 `ProviderContainer` creates a `ProviderContainerManager` for its subtree and
 registers it to the global one; `ProviderContainerManager.of(context)` finds it.
 A ref picks its manager in `ProviderRef.resolveManager`: container scope →
-router's `globalDependence` → global.
+`NRouter.getContainer` (the current route's dependence, falling back to the
+router's `globalDependence`) → global.
 
 Registration itself is `ProviderContainerMixin.attachManager` / `detachManager`
 on either side: a `ProviderRef` or a nested manager hands itself to a manager
@@ -428,15 +451,17 @@ parent, `clear()` and `close()` release the route's refs.
 
 - **Reading `.value` subscribes only inside a read scope.** A `.ns` builder, a
   node recompute and a provider factory each push their ref for the duration of
-  one synchronous call; anywhere else `.value` is a plain read. Use `read` when
-  the read must not subscribe even inside a scope, and `hold(ref)` /
+  one synchronous call; anywhere else `.value` is a plain read. Use
+  `provider.read()` when even a scoped read must not subscribe, and `hold(ref)` /
   `watch(context)` when you want the edge spelled out — and when the read
   happens after an `await`, which is outside every scope.
 - `hold` means two different things by receiver: `creator.hold(ref)` returns a
   `ProviderHandle`, `notifier.hold(ref)` returns the value.
-- `AList` / `AMap` mutate first and notify unconditionally — `addAll([])` or a
-  no-op `sort()` still triggers rebuilds. That is deliberate: calling a mutator
-  is also how an owner forces a refresh from the outside.
+- `AList` / `AMap` mostly publish unconditionally — `addAll([])`, a no-op
+  `sort()` or a `removeWhere` that matches nothing still triggers rebuilds —
+  while the comparing mutators stay silent (see [2](#2-notifiers)). The no-op
+  publish is deliberate: calling a mutator is also how an owner forces a
+  refresh from the outside.
 - A `Ref` you build yourself is still yours to `dispose()`; the ones created by
   `.ns`, `RouteNode` and `ProviderContainer` are closed by their owners (see
   §5). A provider no longer holds a ref, so it cannot lend one to another
