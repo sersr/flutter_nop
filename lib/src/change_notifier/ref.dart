@@ -15,9 +15,8 @@ abstract class Ref with ChangeNotifier, ContextManager {
 
   factory tempRef({String? debugLabel}) = TempRef.new;
 
+  @override
   final String? debugLabel;
-
-  Object? debugInfo;
 
   /// Returns a handle on the same provider that reads through this ref.
   ///
@@ -343,8 +342,7 @@ final class ProviderRef extends Ref
   final VoidCallback onChanged;
 
   /// Binds this ref to the nearest container: the enclosing
-  /// [ProviderContainer] scope, the router's global dependence, or
-  /// [ProviderContainerManager.global].
+  /// [ProviderContainer] scope, or [ProviderContainerManager.global].
   void resolveManager(BuildContext? context) {
     if (_manager != null) return;
     if (isWeakRef) return;

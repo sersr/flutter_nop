@@ -44,4 +44,26 @@ void main() {
     expect(created, 1);
     expect(identical(creator.read(), node), isTrue);
   });
+
+  test('InstanceManager.refresh 只重建有实例的 creator', () {
+    var liveCreated = 0;
+    final live = InstanceCreator<RefreshProbe>((ref) {
+      liveCreated++;
+      return RefreshProbe();
+    });
+    var idleCreated = 0;
+    final idle = InstanceCreator<RefreshProbe>((ref) {
+      idleCreated++;
+      return RefreshProbe();
+    });
+
+    live.hold(Ref.weakRef()).value;
+    expect(InstanceManager.creators.contains(live), isTrue);
+    expect(InstanceManager.creators.contains(idle), isFalse);
+
+    InstanceManager.refresh();
+
+    expect(liveCreated, 2);
+    expect(idleCreated, 0);
+  });
 }

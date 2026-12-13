@@ -21,11 +21,11 @@ Everything described here lives in `lib/src/change_notifier/`.
 | `RefListenableMixin` / `RefNodeMixin` | `ref.dart`, `ref_node.dart` | dependents, cascade, the node's own `childRef` |
 | `ProviderMixin` + `_InstanceSlotMixin` + `_ProviderInstance` | `provider.dart` | instance lifetime on the provider side |
 | `CreatorMixin` / `InstanceCreator` / `InstanceCreatorParams` | `provider_creator.dart` | cache + factory + read API + cycle detection |
+| `InstanceManager` | `provider_creator.dart` | registry of live creators, global refresh |
 | `ProviderHandle` | `provider.dart` | lazy provider handle: `value` / `watch` / `refresh` / `dispose` |
 | `CreationFrame` / `CircularDependencyError` / `ProviderNotReadyError` | `provider_error.dart` | creation cycle detection and errors |
 | `Ref` / `WeakRef` / `ProviderRef` / `ElementRef` / `TempRef` | `ref.dart` | the reader handle |
 | `ProviderContainerManager` | `provider_container.dart` | invalidate fan-out per subtree / globally |
-| `RouteNode` | `route_node.dart` | one ref (container) per route |
 
 Contents: [1 reading](#1-reading) · [2 notifiers](#2-notifiers) ·
 [3 derived](#3-derived-state) · [4 providers](#4-providers) ·
@@ -388,7 +388,7 @@ alive.
 | ref | created by | who closes it |
 | --- | --- | --- |
 | `WeakRef` | `Ref.weakRef()` | nobody, the entry goes away with the ref |
-| `ProviderRef` | `.ns` provider builder, `RouteNode`, `ProviderBase.ref` | its owner, see below |
+| `ProviderRef` | `.ns` provider builder, `ProviderBase.ref` | its owner, see below |
 | `ElementRef` | `creator.watch(context)`, `ProviderHandle.watch` | the element / its finalizer |
 
 `ProviderRef` has a lifetime, but only for **invalidate registration** and for
@@ -397,7 +397,6 @@ telling its owner to rebuild; it does not pin a provider:
 - `.ns` provider builder → the element calls `clearListeners()` before every
   rebuild and `dispose()` on unmount, so a builder that stops reading a provider
   drops its edge;
-- `RouteNode` → `route.completed` (or `NRouter.clear`);
 - `ProviderContainer` → its `State.dispose`;
 - `ProviderBase.ref` → the instance's `_dispose`; it carries no `onChanged`, so
   it never rebuilds the instance.
@@ -412,6 +411,7 @@ Two different things, and only one of them is about providers:
 
 ```dart
 SettingController.provider.refresh();         // rebuild that one provider
+InstanceManager.refresh();                    // rebuild every live instance
 node.refresh();                               // publish the node again
 ref.invalidate();                             // rebuild the element this ref owns
 ProviderContainerManager.global.invalidateAll(); // every element in the scope
@@ -422,8 +422,8 @@ notify its listeners, rebuild the element it is attached to, and — for a
 `ProviderRef` — call its `onChanged`. It never reaches the providers this ref
 read; a read is only an edge the provider uses to push changes back.
 
-`invalidateAll()` is the bulk form: a `ProviderContainer` subtree or a
-`RouteNode` re-reads its whole screen without touching any provider object.
+`invalidateAll()` is the bulk form: a `ProviderContainer` subtree re-reads its
+whole screen without touching any provider object.
 
 `node.refresh()` is the node-side counterpart: a plain notifier republishes the
 value it already has, a computed node recomputes first — it clears the dirty
@@ -437,21 +437,28 @@ first, then goes through `handleInvalidated`, i.e. the same path an upstream
 change takes: rebuild, compare ([recreateUnchanged]), notify the readers. A node
 product is never rebuilt — the node owns its own graph.
 
+`InstanceManager.refresh()` is the global form: every creator whose cache holds
+an instance rebuilds them once. A creator joins the registry when its cache
+becomes non-empty and leaves when the last slot is dropped, so an idle creator
+is not walked.
+
 ## 7. Containers and routes
 
 `ProviderContainer` creates a `ProviderContainerManager` for its subtree and
 registers it to the global one; `ProviderContainerManager.of(context)` finds it.
 A ref picks its manager in `ProviderRef.resolveManager`: container scope →
-`NRouter.getContainer` (the current route's dependence, falling back to the
-router's `globalDependence`) → global.
+global. `ProviderContainerMixin.of` is the one place that resolution happens,
+so `creator.watch(context)` and a `ProviderRef` always land on the same manager.
 
 Registration itself is `ProviderContainerMixin.attachManager` / `detachManager`
 on either side: a `ProviderRef` or a nested manager hands itself to a manager
 (`_addContainer`), and leaves again on `dispose()`, which `ProviderRef` and
 `ProviderContainerManager` override as `detachManager(); super.dispose();`.
 
-`RouteNode` gives each route its own manager: `init(manager)` attaches it to the
-parent, `clear()` and `close()` release the route's refs.
+A route gets its own manager from its page: `MaterialIgnorePage.wrap` puts the
+route's child inside a `ProviderContainer` labelled with `entry.path`, so a whole
+screen rebuilds through `invalidateAll()` without touching providers.
+`RouteQueueEntryScope` carries the entry and the `ModalRoute` down that subtree.
 
 ## 8. Gotchas
 

@@ -193,7 +193,17 @@ class MaterialIgnorePage<T> extends MaterialPage<T> with RouteQueueEntryPage {
     BuildContext context,
     RouteQueueEntry entry,
     Widget child,
+    ModalRoute route,
   ) {
+    // The route's own container: every ref read inside this page lands here, so
+    // `invalidateAll()` re-reads the whole screen without touching providers.
+    // The scope above it lets the subtree find the entry and its route without
+    // walking up to `ModalRoute`.
+    child = RouteQueueEntryScope(
+      entry: entry,
+      route: route,
+      child: ProviderContainer(debugLabel: entry.path, child: child),
+    );
     if (entry.isErrorEntry) return child;
 
     final bucket = RouteRestorable.maybeOf(context)?.bucket;
@@ -203,6 +213,30 @@ class MaterialIgnorePage<T> extends MaterialPage<T> with RouteQueueEntryPage {
       bucket: bucket,
       child: RestorationScope(restorationId: entry.restorationId, child: child),
     );
+  }
+}
+
+final class RouteQueueEntryScope extends InheritedWidget {
+  const new({
+    super.key,
+    required this.entry,
+    required super.child,
+    required this.route,
+  });
+  final RouteQueueEntry entry;
+  final ModalRoute route;
+
+  static ModalRoute? of(BuildContext context) {
+    return context.getInheritedWidgetOfExactType<RouteQueueEntryScope>()?.route;
+  }
+
+  static RouteQueueEntry? ofEntry(BuildContext context) {
+    return context.getInheritedWidgetOfExactType<RouteQueueEntryScope>()?.entry;
+  }
+
+  @override
+  bool updateShouldNotify(covariant RouteQueueEntryScope oldWidget) {
+    return entry != oldWidget.entry || route != oldWidget.route;
   }
 }
 
@@ -220,7 +254,7 @@ class _MaterialIgnorePageRoute<T> extends PageRoute<T>
 
   @override
   Widget buildContent(BuildContext context) {
-    return MaterialIgnorePage.wrap(context, _page.entry, _page.child);
+    return MaterialIgnorePage.wrap(context, _page.entry, _page.child, this);
   }
 
   @override

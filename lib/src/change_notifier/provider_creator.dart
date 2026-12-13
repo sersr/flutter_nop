@@ -9,7 +9,22 @@ class CreatorMixin<T, P> {
   CreatorMixin(this._factory);
 
   final T Function(ProviderRefParams<P> ref) _factory;
-  final _caches = <(Object? group, Object? params), _Slot<T, P>>{};
+  late final _caches = <(Object? group, Object? params), _Slot<T, P>>{}.aMap
+    ..hold(_ref);
+  late final _ref = Ref.providerRef(onChanged: _onChanged);
+  void _onChanged() {
+    if (_caches.isEmpty) {
+      InstanceManager._removeCreator(this);
+    } else {
+      InstanceManager._addCreator(this);
+    }
+  }
+
+  void refreshAll() {
+    for (var item in List.of(_caches.values)) {
+      item.refresh();
+    }
+  }
 
   (Object?, Object?) cacheKey(Object? group, Object? params, Object? key) {
     return (group, key ?? params);
@@ -98,7 +113,7 @@ final class InstanceCreator<T> extends CreatorMixin<T, void> {
 
   T watch(BuildContext context, {Object? group, Object? key}) {
     final container = ProviderContainerMixin.of(context);
-    final ref = container.attach(context, this);
+    final ref = container.attach(context, T);
     return _slotFor(group, null, key).get(ref);
   }
 
@@ -155,7 +170,7 @@ final class InstanceCreatorParams<T, P extends Object>
 
   T watch(BuildContext context, P params, {Object? group, Object? key}) {
     final container = ProviderContainerMixin.of(context);
-    final ref = container.attach(context, this);
+    final ref = container.attach(context, T);
     return _slotFor(group, params, key).get(ref);
   }
 
@@ -180,5 +195,31 @@ final class InstanceCreatorParams<T, P extends Object>
 
   void refresh(P params, {Object? group, Object? key}) {
     return _slotFor(group, params, key).refresh();
+  }
+}
+
+/// Every creator that currently holds at least one cached instance.
+///
+/// A creator joins when its cache becomes non-empty and leaves when the last
+/// slot is dropped, so the set never pins a creator that has nothing cached.
+/// [refresh] is the global form of `creator.refresh()`: rebuild every live
+/// instance once, e.g. after a locale or settings change.
+abstract final class InstanceManager {
+  static final creators = <CreatorMixin>{};
+
+  static void refresh() {
+    // Snapshot: a rebuild can drop the last slot of a creator, which leaves the
+    // set while this walk is still running.
+    for (var creator in List.of(creators)) {
+      creator.refreshAll();
+    }
+  }
+
+  static void _addCreator(CreatorMixin obj) {
+    creators.add(obj);
+  }
+
+  static void _removeCreator(CreatorMixin obj) {
+    creators.remove(obj);
   }
 }

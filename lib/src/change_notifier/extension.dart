@@ -47,10 +47,24 @@ extension NsValueNotifierListExt<E> on ValueNotifier<List<E>> {
   }
 }
 
+/// `.aList` on a notifier that already holds a list.
+extension ListExt<E> on List<E> {
+  AList<E> get aList {
+    return .val(this);
+  }
+}
+
 /// `.aList` on a node that holds a list.
 extension NsListExt<E> on ValueListenableRefMixin<List<E>> {
   AList<E> get aList {
     return .new(this);
+  }
+}
+
+/// `.aMap` on a notifier that already holds a map.
+extension MapExt<K, V> on Map<K, V> {
+  AMap<K, V> get aMap {
+    return .val(this);
   }
 }
 

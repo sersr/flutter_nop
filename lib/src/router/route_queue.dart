@@ -512,6 +512,10 @@ class RouteQueueEntry with _RouteQueueEntryMixin implements LogPretty {
   }
 
   static RouteQueueEntry? of(BuildContext context) {
+    if (RouteQueueEntryScope.ofEntry(context) case var e?) {
+      return e;
+    }
+
     final route = ModalRoute.of(context);
     if (route == null) return null;
     final queue = RouteRestorable.maybeOf(context)?.delegate.routeQueue;

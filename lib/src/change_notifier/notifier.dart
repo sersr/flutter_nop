@@ -265,7 +265,7 @@ mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
 
   T? watch(BuildContext context) {
     assert(context.mounted && context is Element, Log.w(context));
-    childRef.attach(context, this);
+    childRef.attach(context, T);
     return _peek;
   }
 
@@ -380,7 +380,7 @@ class NotifierRef<T>
   @override
   T watch(BuildContext context) {
     assert(context.mounted && context is Element, Log.w(context));
-    childRef.attach(context, this);
+    childRef.attach(context, T);
     return _readNow();
   }
 

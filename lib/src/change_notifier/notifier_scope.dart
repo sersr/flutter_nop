@@ -6,7 +6,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:nop/nop.dart';
 
 import '../../flutter_nop.dart';
-import '../router/router.dart';
 
 part 'notifier.dart';
 part 'notify_scope.dart';
@@ -17,7 +16,6 @@ part 'provider_creator.dart';
 part 'provider_error.dart';
 part 'ref.dart';
 part 'ref_node.dart';
-part 'route_node.dart';
 part 'value_notifier.dart';
 
 /// Reactive state + dependency graph for Flutter, built on [ValueNotifier].

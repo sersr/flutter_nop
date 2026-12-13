@@ -36,7 +36,7 @@ final class ProviderHandle<T> {
 
   T watch(BuildContext context) {
     assert(context.mounted && context is Element, Log.w(context));
-    final attached = ref.attach(context, this);
+    final attached = ref.attach(context, T);
     return provider().get(attached);
   }
 
@@ -209,7 +209,7 @@ final class _NodeInstance<T, P> extends _Slot<T, P> {
     _node = null;
     _error = null;
     if (noplogEnabled) {
-      nopLog.w('$T $P:[$params]');
+      nopLog.w('$T:$params');
     }
     _creator._onRemove(this);
   }
@@ -432,7 +432,7 @@ final class _ProviderInstance<T, P> extends _Slot<T, P>
     _weakRefs.clear();
 
     if (noplogEnabled) {
-      nopLog.w('$T $P:[$params]');
+      nopLog.w('$T:$params');
     }
     if (instance case ProviderBase i) _retire(i);
 

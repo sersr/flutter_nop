@@ -2,7 +2,7 @@ part of 'notifier_scope.dart';
 
 /// Anything that can be attached to a [ProviderContainerManager].
 ///
-/// Owners (the [ProviderRef] of a `.ns` element, a [RouteNode]) and nested
+/// Owners (the [ProviderRef] of a `.ns` element, a [ProviderBase]) and nested
 /// [ProviderContainerManager]s register themselves here so an invalidate can
 /// reach them, and leave again when they close.
 mixin ProviderContainerMixin {
@@ -10,7 +10,6 @@ mixin ProviderContainerMixin {
 
   static ProviderContainerManager of(BuildContext? context) {
     return ProviderContainerManager.of(context) ??
-        NRouter.getContainer(context) ??
         ProviderContainerManager.global;
   }
 
@@ -38,6 +37,7 @@ mixin ProviderContainerMixin {
 final class ProviderContainerManager
     with ProviderContainerMixin, ContextManager {
   new({this.debugLabel});
+  @override
   final String? debugLabel;
   static final global = ProviderContainerManager();
   bool get hasContainers => _containers.isNotEmpty;
@@ -76,8 +76,8 @@ final class ProviderContainerManager
     _invalidating = false;
   }
 
-  /// A nested manager (a [ProviderContainer] subtree, a [RouteNode]) leaves its
-  /// parent first, then disposes like [Ref.dispose].
+  /// A nested manager (a [ProviderContainer] subtree) leaves its parent first,
+  /// then disposes like [Ref.dispose].
   var _disposed = false;
   void dispose() {
     _disposed = true;
@@ -99,19 +99,21 @@ final class ProviderContainerManager
 /// Creates a [ProviderContainerManager] for its subtree and registers it to
 /// [ProviderContainerManager.global], so a global invalidate still reaches it.
 class ProviderContainer extends StatefulWidget {
-  const new({super.key, required this.child});
+  const new({super.key, required this.child, this.debugLabel});
   final Widget child;
+  final String? debugLabel;
   @override
   State<ProviderContainer> createState() => _ProviderContainerState();
 }
 
 class _ProviderContainerState extends State<ProviderContainer> {
-  late final container = ProviderContainerManager();
+  late final container = ProviderContainerManager(
+    debugLabel: widget.debugLabel,
+  );
 
   @override
   void initState() {
     container.attachManager(ProviderContainerMixin.of(context));
-
     super.initState();
   }
 
@@ -159,6 +161,8 @@ final class ElementValue {
 }
 
 mixin ContextManager {
+  String? get debugLabel;
+
   final _weakRefs = <ElementKey, ElementValue>{};
 
   late final _finalizer = Finalizer(_removeIfUnmounted);
@@ -191,14 +195,7 @@ mixin ContextManager {
 
       final value = create(context);
       if (noplogEnabled) {
-        ModalRoute? page;
-        if (WidgetsBinding.instance.schedulerPhase != .persistentCallbacks) {
-          page = ModalRoute.of(context);
-        }
-        final info = "${page?.settings.name} ${key.key} $debugObj";
-        value
-          ..info = info
-          ..ref.debugInfo ??= info;
+        value.info ??= debugObj;
       }
       return value;
     });
@@ -230,7 +227,7 @@ mixin ContextManager {
     assert(() {
       if (!noplogEnabled) return true;
       for (var item in _weakRefs.values) {
-        nopLog.w('clear: ${item.info}');
+        nopLog.w('unmount: $debugLabel ${item.info}');
       }
       return true;
     }());

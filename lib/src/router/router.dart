@@ -9,7 +9,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:nop/nop.dart';
 
 import '../../flutter_nop.dart';
-import '../dependence/dependence_observer.dart';
 import 'web/history_state.dart';
 
 part 'delegate.dart';
@@ -39,9 +38,7 @@ part 'state.dart';
 /// );
 /// ```
 
-class NRouter
-    with DependenceManager<RouteNode>
-    implements RouterConfig<RouteQueue> {
+class NRouter implements RouterConfig<RouteQueue> {
   NRouter({
     required this.rootPage,
     String? restorationId,
@@ -80,14 +77,8 @@ class NRouter
     return router?.delegate.router;
   }
 
-  RouteQueueEntry? ofEntry(BuildContext context) {
-    final current = RouteQueueEntry.of(context);
-    assert(current == null || routerDelegate.routeQueue.isCurrent(current));
-    return current;
-  }
-
   bool removeCurrent(BuildContext context, [dynamic result]) {
-    final entry = ofEntry(context);
+    final entry = RouteQueueEntry.of(context);
     if (entry != null) {
       entry._removeCurrent(result: result);
       return true;
@@ -160,28 +151,5 @@ class NRouter
 
   void maybePop([Object? result]) {
     routerDelegate.maybePop();
-  }
-
-  /// dependence ------------------------------------
-  late final _global = RouteNode();
-
-  @override
-  void clear() {
-    super.clear();
-    _global.clear();
-  }
-
-  ProviderContainerManager get globalDependence => _global.container;
-
-  @override
-  RouteNode createNode() => .new()..init(_global.container);
-
-  static ProviderContainerManager? getContainer(BuildContext? context) {
-    if (context == null) return null;
-    final router = NRouter.maybeOf(context);
-    return router
-            ?.getRouteDependence(context, router.routerDelegate.topRoute)
-            ?.container ??
-        router?.globalDependence;
   }
 }

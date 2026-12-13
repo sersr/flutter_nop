@@ -62,7 +62,7 @@ class ValueListenableRef<T>
 
   @override
   T watch(BuildContext context) {
-    childRef.attach(context, this);
+    childRef.attach(context, T);
     return _parent.value;
   }
 
@@ -129,7 +129,7 @@ class ValueNotifierRef<T extends Object?>
 
   @override
   T watch(BuildContext context) {
-    childRef.attach(context, this);
+    childRef.attach(context, T);
     return _value;
   }
 
@@ -239,7 +239,6 @@ extension StrongValueNotifierParamsExt<
     }
 
     final WeakRef ref = .new();
-    ref.debugInfo = info;
     final v = _slotFor(group, params, key).get(ref);
     if (!v.attached) v.addStrong(ref);
 
