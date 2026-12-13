@@ -21,6 +21,13 @@ mixin RefNodeMixin<R extends ProviderRef> on RefListenableMixin {
   /// notifier layer overrides it to schedule a recompute.
   void handleInvalidated() => markNeedsRecreate();
 
+  /// Pushes the node's output out again, with nothing upstream having changed.
+  ///
+  /// The base does what an upstream change does ([handleInvalidated]); a
+  /// notifier overrides it to publish its current value, and a computed node to
+  /// recompute first. It never reaches the providers this node read.
+  void refresh() => handleInvalidated();
+
   @override
   bool refIsValid(Ref ref) => !identical(ref, childRef);
 

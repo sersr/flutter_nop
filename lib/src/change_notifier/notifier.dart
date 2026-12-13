@@ -16,6 +16,10 @@ mixin NotifierRefMixin on RefNodeMixin<ProviderRef> {
     markNeedsRecreate();
   }
 
+  /// Publishes the current value again, without touching the value itself.
+  @override
+  void refresh() => notifyListeners();
+
   void dispose() {
     if (_closed) return;
     _closed = true;
@@ -66,6 +70,16 @@ mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
     // to recompute when it is invalidated, and a builder that reads conditionally
     // re-record its edges when it runs again.
     _schedule();
+  }
+
+  /// Recomputes even when the node is already dirty or sitting in its error
+  /// state: [handleInvalidated] swallows both on purpose, so the forced path
+  /// clears the flag and then takes the same route.
+  @override
+  void refresh() {
+    if (_closed) return;
+    _isDirty = false;
+    handleInvalidated();
   }
 
   var _isError = false;

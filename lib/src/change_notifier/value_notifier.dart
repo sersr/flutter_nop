@@ -46,9 +46,6 @@ class ValueListenableRef<T>
   }
 
   final ValueListenable<T> _parent;
-  void refresh() {
-    notifyListeners();
-  }
 
   @override
   T get value {
@@ -127,10 +124,6 @@ class ValueNotifierRef<T extends Object?>
     if (_value == v) return;
 
     _value = v;
-    notifyListeners();
-  }
-
-  void refresh() {
     notifyListeners();
   }
 

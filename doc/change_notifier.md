@@ -425,6 +425,12 @@ read; a read is only an edge the provider uses to push changes back.
 `invalidateAll()` is the bulk form: a `ProviderContainer` subtree or a
 `RouteNode` re-reads its whole screen without touching any provider object.
 
+`node.refresh()` is the node-side counterpart: a plain notifier republishes the
+value it already has, a computed node recomputes first — it clears the dirty
+flag, so a node that is already dirty or sitting in its error state still runs
+once — and both end in the same publish. Like `invalidate`, it never reaches the
+providers the node read.
+
 `creator.refresh()` / `handle.refresh()` is the only call that forces a provider
 to rebuild. `_ProviderInstance.refresh()` runs `onRefresh` on the live object
 first, then goes through `handleInvalidated`, i.e. the same path an upstream
