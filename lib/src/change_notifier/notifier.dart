@@ -325,6 +325,7 @@ class NotifierRefAsync<T>
             _value = v;
             _error = null;
             _isDirty = false;
+            notifyListeners();
             _completeValue(v);
           }
         },

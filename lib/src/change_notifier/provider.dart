@@ -209,7 +209,7 @@ final class _NodeInstance<T, P> extends _Slot<T, P> {
     _node = null;
     _error = null;
     if (noplogEnabled) {
-      nopLog.w('$T:[$hashCode] $P:[$params] dispose');
+      nopLog.w('$T $P:[$params]');
     }
     _creator._onRemove(this);
   }
@@ -432,7 +432,7 @@ final class _ProviderInstance<T, P> extends _Slot<T, P>
     _weakRefs.clear();
 
     if (noplogEnabled) {
-      nopLog.w('$T:[$hashCode] $P:[$params] dispose');
+      nopLog.w('$T $P:[$params]');
     }
     if (instance case ProviderBase i) _retire(i);
 
