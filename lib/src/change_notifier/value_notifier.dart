@@ -47,7 +47,6 @@ class ValueListenableRef<T>
 
   final ValueListenable<T> parent;
 
-
   @override
   T get value {
     _autoHold();
@@ -103,7 +102,11 @@ mixin ValueListenableRefMixin<T> on RefListenableMixin, NotifierRefMixin {
   /// Publish a new value: watched elements first, then the dependents.
   void notify() => notifyListeners();
 
-  // T watch(BuildContext context);
+  /// Reads through the element's strong ref: the [ProviderContainerManager]
+  /// owns it, so the source stays pinned for as long as that element exists.
+  T watch(BuildContext context) {
+    return hold(ProviderContainerMixin.of(context).attach(context, T));
+  }
 }
 
 class ValueNotifierRef<T extends Object?>
@@ -128,7 +131,7 @@ class ValueNotifierRef<T extends Object?>
     _value = v;
     notifyListeners();
   }
- 
+
   @override
   T hold(Ref ref) {
     mount(ref);
@@ -136,38 +139,39 @@ class ValueNotifierRef<T extends Object?>
   }
 }
 
-/// Keeps one weak [Ref] alive per notifier.
+/// Keeps one weak [Ref] per notifier, for as long as the notifier itself lives.
 ///
-/// `ref()` reads through a fresh [WeakRef] and hands it here: the stored ref is
-/// what keeps the provider instance alive for exactly as long as this notifier
-/// lives, so only the first one is kept. Later ones are disposed instead of
-/// replacing it — [Ref.dispose] detaches the edge they just registered, which
-/// keeps the provider at one entry however often the value is read.
+/// The ref handed here comes from `InstanceCreator.ref()` and is always a
+/// [WeakRef]: no owner, so it registers a weak edge. The object can therefore
+/// still leave `_Hold.strong` and be collected once nothing outside reaches it;
+/// this field only decides when that edge is dropped, not whether the object
+/// stays reachable. A ref with an owner would pin the instance for as long as
+/// the notifier exists.
+///
+/// Only the first ref is kept. Later reads keep nothing, so their edge goes
+/// away with the ref and the provider never gains a second entry.
 mixin StrongNotifierMixin {
   Ref? _ref;
 
-  bool get attached => _ref != null;
+  /// Whether this notifier is already closed. A closed one keeps nothing, so a
+  /// ref handed to it afterwards is not stored.
   bool get isClosed;
-  bool addStrong(Ref ref) {
-    if (isClosed) {
-      ref.dispose();
-      return false;
-    }
-    if (_ref != null) {
-      ref.dispose();
-      return false;
-    }
 
-    _ref = ref;
-    return true;
+  /// Keeps [ref] when nothing is kept yet.
+  void _addStrong(Ref ref) {
+    if (isClosed) return;
+    _ref ??= ref;
   }
 
+  /// Drops the kept ref, which detaches the edge it registered.
   void close() {
     _ref?.dispose();
     _ref = null;
   }
 }
 
+/// A [ValueNotifier] that holds on to the provider instance it reads, until it
+/// is disposed.
 class StrongValueNotifier<T extends Object?> extends ValueNotifier<T>
     with StrongNotifierMixin {
   new(super._value);
@@ -200,20 +204,12 @@ Timer _armWeakRetry<T>(
 
 extension StrongValueNotifierExt<T extends StrongNotifierMixin, P>
     on InstanceCreator<T> {
+  /// Reads the notifier and lets it keep the weak edge, so the instance stays
+  /// in the cache until the notifier closes.
   T ref({String? group, Object? key}) {
-    final instance = _caches[cacheKey(group, null, key)];
-    if (instance != null && instance.isClosed) {
-      if (instance.value case T v) {
-        if (!v.attached) {
-          v.addStrong(.weakRef());
-        }
-        return v;
-      }
-    }
-
     final WeakRef ref = .new();
     final v = _slotFor(group, null, key).get(ref);
-    if (!v.attached) v.addStrong(ref);
+    v._addStrong(ref);
     return v;
   }
 }
@@ -223,20 +219,12 @@ extension StrongValueNotifierParamsExt<
   P extends Object
 >
     on InstanceCreatorParams<T, P> {
+  /// Reads the notifier for [params] and lets it keep the weak edge, so the
+  /// instance stays in the cache until the notifier closes.
   T ref(P params, {String? group, Object? key, Object? info}) {
-    final instance = _caches[cacheKey(group, params, key)];
-    if (instance != null && instance.isClosed) {
-      if (instance.value case T v) {
-        if (!v.attached) {
-          v.addStrong(.weakRef());
-        }
-        return v;
-      }
-    }
-
     final WeakRef ref = .new();
     final v = _slotFor(group, params, key).get(ref);
-    if (!v.attached) v.addStrong(ref);
+    v._addStrong(ref);
 
     return v;
   }

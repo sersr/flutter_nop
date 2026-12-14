@@ -86,7 +86,7 @@ final class ProviderContainerManager
   }
 
   @override
-  bool get isWeakRef => _disposed;
+  bool get isClosed => _disposed;
 
   /// The manager exposed by the nearest enclosing [ProviderContainer].
   static ProviderContainerManager? of(BuildContext? context) {
@@ -139,7 +139,7 @@ class _ProviderContainerScope extends InheritedWidget {
   }
 }
 
-final class ElementKey {
+final class AttachKey {
   new(this.key);
   final int key;
 
@@ -148,58 +148,77 @@ final class ElementKey {
 
   @override
   bool operator ==(Object other) {
-    if (other is! ElementKey) return false;
+    if (other is! AttachKey) return false;
     return key == other.key;
   }
 }
 
-final class ElementValue {
-  new(this.element, this.ref);
-  final WeakReference<Element> element;
-  final Ref ref;
+/// One row of a manager's registry: the [AttachRef] it owns for an owner, the
+/// key it is filed under, and an optional label for logging.
+final class AttachEntry {
+  new(this.ref, this.key);
+
+  final AttachRef ref;
+  final AttachKey key;
   Object? info;
+
+  WeakReference<Object> get owner => ref.owner;
+
+  bool get mounted {
+    return ref.mounted;
+  }
+
+  void markNeedsBuild() {
+    ref.invalidate();
+  }
+
+  void dispose() {
+    ref.dispose();
+  }
 }
+
+// mixin Listenable {
+//   void onChanged();
+// }
 
 mixin ContextManager {
   String? get debugLabel;
 
-  final _weakRefs = <ElementKey, ElementValue>{};
+  final _entries = <AttachKey, AttachEntry>{};
 
-  late final _finalizer = Finalizer(_removeIfUnmounted);
+  late final _finalizer = Finalizer(_removeIfGone);
 
-  void _removeIfUnmounted(ElementKey key) {
-    _weakRefs.remove(key);
+  /// The owner is gone: its strong ref is released here, which is what unpins
+  /// the providers it read.
+  void _removeIfGone(AttachKey key) {
+    _entries.remove(key)?.dispose();
   }
 
-  bool get isWeakRef;
+  /// `true` once this manager stopped accepting attachments.
+  bool get isClosed;
 
-  ElementValue create(Element element) {
-    final weak = WeakReference(element);
-    return .new(weak, ElementRef(weak));
+  AttachEntry create(AttachKey key, Object owner) {
+    return .new(AttachRef(owner), key);
   }
 
-  /// One element, one weak ref that can rebuild it: a plain [Ref] never reaches
-  /// the element, so a provider recreate would leave the widget stale.
-  Ref attach(BuildContext context, Object debugObj) {
-    if (!context.mounted) {
-      Log.w('.... !mounted ${context.hashCode}');
+  /// The strong ref this manager owns for one owner: it pins whatever that owner
+  /// read, rebuilds it on a change, and is disposed when the owner goes.
+  ///
+  /// An owner that cannot be weakly referenced (a `String`, a number, a record)
+  /// has no identity to keep an entry by, so it only gets a weak read.
+  Ref attach(Object owner, Object debugInfo) {
+    if (!_InstanceSlotMixin._weakable(owner)) {
       return .weakRef();
     }
 
-    if (context is! Element) {
-      Log.w('.... !Element ${context.hashCode}');
-      Log.e('error: $context must a Element.');
-      return .weakRef();
-    }
+    final key = AttachKey(identityHashCode(owner));
 
-    final key = ElementKey(identityHashCode(context));
+    final v = _entries.putIfAbsent(key, () {
+      _finalizer.attach(owner, key, detach: key);
 
-    final v = _weakRefs.putIfAbsent(key, () {
-      _finalizer.attach(context, key, detach: key);
-
-      final value = create(context);
+      final value = create(key, owner);
       if (noplogEnabled) {
-        value.info ??= debugObj;
+        value.info ??= debugInfo;
       }
       return value;
     });
@@ -209,36 +228,38 @@ mixin ContextManager {
 
   void update() {
     // Snapshot the keys: dropping a dead entry below mutates the map, and a
-    // listener may attach (`putIfAbsent`) or drop an element while the walk is
+    // listener may attach (`putIfAbsent`) or drop an owner while the walk is
     // still running. Both would invalidate a live iterator.
-    for (final key in _weakRefs.keys.toList()) {
-      final value = _weakRefs[key];
+    for (final key in _entries.keys.toList()) {
+      final value = _entries[key];
       if (value == null) continue;
 
-      final element = value.element.target;
-      if (element == null || !element.mounted) {
-        _weakRefs.remove(key);
+      final entry = value;
+      if (!entry.mounted) {
+        final dead = _entries.remove(key);
         _finalizer.detach(key);
+        dead?.dispose();
         continue;
       }
 
-      element.markNeedsBuild();
+      entry.markNeedsBuild();
     }
   }
 
   void clearContext() {
-    final keys = _weakRefs.keys.toList();
+    final values = _entries.values.toList();
     assert(() {
       if (!noplogEnabled) return true;
-      for (var item in _weakRefs.values) {
+      for (var item in _entries.values) {
         nopLog.w('unmount: $debugLabel ${item.info}');
       }
       return true;
     }());
 
-    _weakRefs.clear();
-    for (var key in keys) {
-      _finalizer.detach(key);
+    _entries.clear();
+    for (var value in values) {
+      value.ref.dispose();
+      _finalizer.detach(value.key);
     }
   }
 }

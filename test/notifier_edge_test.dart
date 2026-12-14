@@ -14,12 +14,12 @@ void main() {
     });
 
     final ref = Ref.weakRef();
-    expect(creator.hold(ref).value, 0);
+    expect(creator.hold(ref), 0);
     expect(created, 1);
 
     trigger.value = 1;
     expect(created, 2, reason: '`.value` inside a factory should subscribe');
-    expect(creator.hold(Ref.weakRef()).value, 1);
+    expect(creator.hold(Ref.weakRef()), 1);
   });
 
   test('hold(ref) 建边，依赖变更重建', () {
@@ -31,11 +31,11 @@ void main() {
     });
 
     final ref = Ref.weakRef();
-    expect(creator.hold(ref).value, 0);
+    expect(creator.hold(ref), 0);
 
     trigger.value = 1;
     expect(created, 2);
-    expect(creator.hold(Ref.weakRef()).value, 1);
+    expect(creator.hold(Ref.weakRef()), 1);
   });
 
   test('.al 对同一个源只给一个节点', () {

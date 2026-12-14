@@ -3,7 +3,7 @@ part of 'notifier_scope.dart';
 mixin NotifierRefMixin on RefNodeMixin<ProviderRef> {
   @override
   ProviderRef createChildRef() =>
-      ProviderRef._inner(onChanged: handleInvalidated);
+      ProviderRef._inner(onChanged: handleInvalidated, owner: this);
 
   /// The value changed: rebuild the elements watching it first, then walk the
   /// dependents.
@@ -262,15 +262,15 @@ mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
     return _value;
   }
 
-  // T? watch(BuildContext context) {
-  //   assert(context.mounted && context is Element, Log.w(context));
-  //   childRef.attach(context, T);
-  //   return _peek;
-  // }
-
   T? hold(Ref ref) {
     mount(ref);
     return _peek;
+  }
+
+  /// Reads through the element's strong ref: the [ProviderContainerManager]
+  /// owns it, so this node stays pinned for as long as that element exists.
+  T? watch(BuildContext context) {
+    return hold(ProviderContainerMixin.of(context).attach(context, T));
   }
 
   T? _value;
@@ -376,12 +376,10 @@ class NotifierRef<T>
     return _peek as T;
   }
 
-  // @override
-  // T watch(BuildContext context) {
-  //   assert(context.mounted && context is Element, Log.w(context));
-  //   childRef.attach(context, T);
-  //   return _readNow();
-  // }
+  @override
+  T watch(BuildContext context) {
+    return hold(ProviderContainerMixin.of(context).attach(context, T));
+  }
 
   @override
   T hold(Ref ref) {

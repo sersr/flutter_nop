@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// Every provider below reads [trigger] in its factory. That is the only
 /// dependency edge left, and it is explicit: a provider no longer receives a
-/// ref, and an instance's own [ProviderBase.ref] never rebuilds it, so the
+/// ref, and an instance's own [ProviderBase.selfRef] never rebuilds it, so the
 /// factory is the only place a recreate edge can be declared.
 late ValueListenableRefMixin<int> trigger;
 
@@ -55,19 +55,19 @@ void main() {
     var notified = 0;
     ref.addListener(() => notified++);
 
-    final first = creator.hold(ref).value;
+    final first = creator.hold(ref);
 
     trigger.value = 1;
     expect(notified, 0);
 
     // A read still hands out the object that was on the slot the whole time.
-    expect(identical(creator.hold(Ref.weakRef()).value, first), isTrue);
+    expect(identical(creator.hold(Ref.weakRef()), first), isTrue);
 
     // The rebuilt object differs for real: the new one has to be announced.
     cached = Object();
     trigger.value = 2;
     expect(notified, 1);
-    expect(identical(creator.hold(Ref.weakRef()).value, cached), isTrue);
+    expect(identical(creator.hold(Ref.weakRef()), cached), isTrue);
   });
 
   test('重建后对象相等（==）时，也不通知依赖', () {
@@ -78,7 +78,7 @@ void main() {
     var notified = 0;
     ref.addListener(() => notified++);
 
-    creator.hold(ref).value;
+    creator.hold(ref);
     trigger.value = 1;
     expect(notified, 0);
 
@@ -103,13 +103,13 @@ void main() {
     var notified = 0;
     ref.addListener(() => notified++);
 
-    final first = creator.hold(ref).value;
+    final first = creator.hold(ref);
 
     trigger.value = 1;
     expect(trackedDisposed, 1);
     expect(notified, 1);
 
-    final second = creator.hold(ref).value;
+    final second = creator.hold(ref);
     expect(identical(second, first), isFalse);
     expect(first.mounted, isFalse);
     expect(first.isClosed, isTrue);
@@ -123,7 +123,7 @@ void main() {
     });
     trackedDisposed = 0;
     final ref = Ref.weakRef();
-    final first = creator.hold(ref).value;
+    final first = creator.hold(ref);
     expect(first.mounted, isTrue);
 
     // The last reader leaves: the slot only enters the grace window.
@@ -143,13 +143,13 @@ void main() {
   test('provider 之间通过工厂 ref 建立依赖', () {
     final leafTrigger = ValueNotifierRef(0);
     final leaf = InstanceCreator<int>((ref) => leafTrigger.hold(ref));
-    final derived = InstanceCreator<int>((ref) => leaf.hold(ref).value * 10);
+    final derived = InstanceCreator<int>((ref) => leaf.hold(ref) * 10);
 
     final ref = Ref.weakRef();
-    expect(derived.hold(ref).value, 0);
+    expect(derived.hold(ref), 0);
 
     leafTrigger.value = 2;
-    expect(derived.hold(Ref.weakRef()).value, 20);
+    expect(derived.hold(Ref.weakRef()), 20);
   });
 
   test('弱引用读者也会收到重建通知', () {
@@ -158,7 +158,7 @@ void main() {
     final ref = Ref.weakRef();
     var notified = 0;
     ref.addListener(() => notified++);
-    creator.hold(ref).value;
+    creator.hold(ref);
 
     // Same object: the comparison swallows the rebuild, weak readers stay quiet.
     trigger.value = 1;

@@ -12,8 +12,9 @@ abstract class StrongProviderBase with ProviderBase, StrongNotifierMixin {
 ///
 /// A `ProviderBase` instance does not receive the factory's ref: dependencies
 /// that should rebuild the provider are declared in the factory alone. Inside
-/// the instance, reads go through [ref] — a ref whose lifetime is the instance's
-/// own — or through `provider.read()` when no edge is wanted at all. Every edge
+/// the instance, reads go through [selfRef] — a ref whose lifetime is the
+/// instance's own — or through `provider.read()` when no edge is wanted at all.
+/// Every edge
 /// is explicit: reading `.value` directly subscribes to nothing.
 ///
 /// ```dart
@@ -26,15 +27,20 @@ abstract class StrongProviderBase with ProviderBase, StrongNotifierMixin {
 mixin class ProviderBase {
   /// This instance's own ref: it lives exactly as long as the object does.
   ///
-  /// Reading through it (`provider.hold(ref)`, `notifier.hold(ref)`) records the
-  /// normal weak edge, so whatever it reads is kept alive for as long as this
-  /// instance is. It carries no `onChanged`: an
-  /// upstream change never rebuilds this provider. Declare the dependencies that
-  /// should rebuild it in the factory instead, and own a
-  /// `Ref.providerRef(onChanged: ...)` when the instance only needs to react.
+  /// It has an owner, so what it reads is a strong edge: `provider.hold(selfRef)`
+  /// pins that provider for as long as this instance lives. The edges go away
+  /// when the slot retires the object — `dispose()` on this ref drops all of
+  /// them at once — or, failing that, through the provider-side finalizer that
+  /// follows this instance.
   ///
-  /// It is detached and closed together with the instance.
-  late final ProviderRef ref = ProviderRef._inner(onChanged: _neverDirty);
+  /// Its `onChanged` is a no-op: an upstream change never rebuilds this provider.
+  /// Declare the dependencies that should rebuild it in the factory instead, and
+  /// own a `Ref.providerRef(onChanged: ...)` when the instance only needs to
+  /// react.
+  late final ProviderRef selfRef = ProviderRef._inner(
+    onChanged: _neverDirty,
+    owner: this,
+  );
 
   void _neverDirty() {}
 

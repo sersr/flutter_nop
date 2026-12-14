@@ -12,7 +12,7 @@ class CreatorMixin<T, P> {
   late final _caches = <(Object? group, Object? params), _Slot<T, P>>{}.aMap
     ..autoHoldEnabled = false
     ..hold(_ref);
-  late final _ref = Ref.providerRef(onChanged: _onChanged);
+  late final _ref = Ref.providerRef(onChanged: _onChanged, owner: this);
   void _onChanged() {
     if (_caches.isEmpty) {
       InstanceManager._removeCreator(this);
@@ -86,13 +86,47 @@ class CreatorMixin<T, P> {
 
 /// Provider factory whose parameter is optional.
 ///
+/// This class and [InstanceCreatorParams] are the two ways to declare a cached
+/// provider. Everything a caller can do with one:
+///
 /// ```dart
 /// final counter = InstanceCreator<Counter>((ref) => Counter());
-/// counter.hold(ref).value; // create or reuse
-/// counter.refresh();   // rebuild the live instance once
+///
+/// counter.watch(context); // read in a build; the element rebuilds on change
+/// counter.hold(ref);      // read, and tie its lifetime to ref
+/// counter.value();        // peek at what is built, null before that
+/// counter.read();         // read without an edge, never rebuilt by a change
+/// counter.refresh();      // rebuild the live instance once
 /// ```
 ///
-/// `params` takes part in the cache key only while `key` is null.
+/// {@template nop_creator_shared}
+/// The product decides how the slot behaves:
+///
+/// | | plain value | live node ([RefListenableMixin]) |
+/// | --- | --- | --- |
+/// | the factory runs | on first read, and again on every rebuild | once per cached slot |
+/// | `refresh` / invalidate | runs the factory again, retires the old object, notifies readers when the value differs | nothing; the node notifies its own readers |
+/// | a reader gets | the newest value | the same node |
+///
+/// ```dart
+/// // A value: refresh() runs the factory again, readers see the new config.
+/// final config = InstanceCreator<Config>((ref) => loadConfig(ref));
+///
+/// // A node: the factory runs once, the node keeps publishing on its own.
+/// final volume = InstanceCreator<ValueNotifierRef<int>>(
+///   (ref) => ValueNotifierRef(0),
+/// );
+/// ```
+///
+/// Worth knowing:
+///
+/// - the cache key is `(group, key ?? params)`, and `key` wins when it is given;
+/// - the slot owns the product: `hold` and `watch` only hand it out, a caller
+///   never disposes what came back;
+/// - a failed creation is not cached, so the next access retries;
+/// - holding a node inside the factory (`(ref) => node..hold(ref)`) only feeds
+///   its initial value; the slot is what keeps a node alive.
+/// {@endtemplate}
 final class InstanceCreator<T> extends CreatorMixin<T, void> {
   new(T Function(ProviderRef ref) create) : super((ref) => create(ref));
 
@@ -101,42 +135,62 @@ final class InstanceCreator<T> extends CreatorMixin<T, void> {
   ///
   /// The provider then has no recreate edge at all: a change upstream never
   /// rebuilds it. What the instance reads later goes through its own
-  /// [ProviderBase.ref] or `read()`.
+  /// [ProviderBase.selfRef] or `read()`.
   ///
   /// ```dart
   /// final counter = InstanceCreator<Counter>.withoutRef(Counter.new);
   /// ```
   InstanceCreator.withoutRef(T Function() create) : super((_) => create());
 
-  // ProviderHandle<T> get({Object? group, Object? key}) {
-  //   return .new(() => _slotFor(group, null, key));
-  // }
-
+  /// {@template nop_creator_watch}
+  /// Reads through the element's strong ref: [ProviderContainerManager] owns
+  /// that ref, so the instance stays alive for as long as the element exists,
+  /// and a change to it rebuilds the element.
+  /// {@endtemplate}
   T watch(BuildContext context, {Object? group, Object? key}) {
-    final container = ProviderContainerMixin.of(context);
-    final ref = container.attach(context, T);
+    final ref = ProviderContainerMixin.of(context).attach(context, T);
     return _slotFor(group, null, key).get(ref);
   }
 
-   T hold(Ref ref, {Object? group, Object? key}) {
-    return  _slotFor(group, null, key).get(ref);
+  /// {@template nop_creator_hold}
+  /// Creates the instance on first use, reuses the cached one after that, and
+  /// registers [ref] as one of its readers.
+  ///
+  /// The ref decides how long the instance lives: a ref without an owner
+  /// ([WeakRef], a handle) only keeps the slot from closing while it is alive,
+  /// while a ref with an owner ([StrongRef], [ProviderRef], [AttachRef]) pins
+  /// the instance until that ref is disposed. The slot owns the object either
+  /// way — a caller never disposes what it got here.
+  /// {@endtemplate}
+  T hold(Ref ref, {Object? group, Object? key}) {
+    return _slotFor(group, null, key).get(ref);
   }
 
-  ProviderMixinCallback<T> provider({Object? group, Object? key}) {
-    return () => _slotFor(group, null, key);
-  }
-
+  /// {@template nop_creator_value}
+  /// The cached instance when it is ready, read without a ref: no edge is
+  /// registered and the grace countdown is left alone. Null when nothing has
+  /// been built yet or the build is still running — this never creates one.
+  /// {@endtemplate}
   T? value({Object? group, Object? key}) {
     final instance = _caches[cacheKey(group, null, key)];
     if (instance == null || !instance.isReady) return null;
     return instance.value;
   }
 
+  /// {@template nop_creator_read}
+  /// Reads through a temporary ref: creates the instance on first use and counts
+  /// as a read for the grace countdown, but leaves no edge behind, so a change
+  /// upstream never rebuilds this reader.
+  /// {@endtemplate}
   T read({Object? group, Object? key}) {
     final Ref ref = .tempRef();
     return _slotFor(group, null, key).get(ref);
   }
 
+  /// {@template nop_creator_refresh}
+  /// Rebuilds the live instance once, building it first if the slot is empty.
+  /// Readers are notified only when the new value differs from the old one.
+  /// {@endtemplate}
   void refresh({Object? group, Object? key}) {
     return _slotFor(group, null, key).refresh();
   }
@@ -144,13 +198,22 @@ final class InstanceCreator<T> extends CreatorMixin<T, void> {
 
 /// Provider factory with a required parameter, used as the default cache key.
 ///
+/// The parameterized twin of [InstanceCreator]: the same reads, with the params
+/// in front of the named arguments.
+///
 /// ```dart
 /// final user = InstanceCreatorParams<User, String>(
 ///   (ref) => User(ref.params),
 /// );
-/// user.hold(ref, 'abc').value; // cache key ('abc')
-/// user.refresh('abc');
+///
+/// user.watch(context, 'abc'); // read in a build; the element rebuilds on change
+/// user.hold(ref, 'abc');      // read, and tie its lifetime to ref
+/// user.value('abc');          // peek at what is built, null before that
+/// user.read('abc');           // read without an edge, never rebuilt by a change
+/// user.refresh('abc');        // rebuild the live instance once
 /// ```
+///
+/// {@macro nop_creator_shared}
 final class InstanceCreatorParams<T, P extends Object>
     extends CreatorMixin<T, P> {
   new(T Function(ProviderRefParams<P> ref) create)
@@ -165,35 +228,31 @@ final class InstanceCreatorParams<T, P extends Object>
   InstanceCreatorParams.withoutRef(T Function(P params) create)
     : super((ref) => create(ref.params));
 
-  // ProviderHandle<T> get(P params, {Object? group, Object? key}) {
-  //   return .new(() => _slotFor(group, params, key));
-  // }
-
+  /// {@macro nop_creator_watch}
   T watch(BuildContext context, P params, {Object? group, Object? key}) {
-    final container = ProviderContainerMixin.of(context);
-    final ref = container.attach(context, T);
+    final ref = ProviderContainerMixin.of(context).attach(context, T);
     return _slotFor(group, params, key).get(ref);
   }
 
+  /// {@macro nop_creator_hold}
   T hold(Ref ref, P params, {Object? group, Object? key}) {
     return _slotFor(group, params, key).get(ref);
   }
 
-  ProviderMixinCallback<T> provider(P params, {Object? group, Object? key}) {
-    return () => _slotFor(group, params, key);
-  }
-
+  /// {@macro nop_creator_value}
   T? value(P params, {Object? group, Object? key}) {
     final instance = _caches[cacheKey(group, params, key)];
     if (instance == null || !instance.isReady) return null;
     return instance.value;
   }
 
+  /// {@macro nop_creator_read}
   T read(P params, {Object? group, Object? key}) {
     final Ref ref = .tempRef();
     return _slotFor(group, params, key).get(ref);
   }
 
+  /// {@macro nop_creator_refresh}
   void refresh(P params, {Object? group, Object? key}) {
     return _slotFor(group, params, key).refresh();
   }

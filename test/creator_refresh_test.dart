@@ -15,9 +15,9 @@ void main() {
       return RefreshProbe();
     });
     var notified = 0;
-    final r = Ref.providerRef(onChanged: () => notified++);
+    final r = Ref.providerRef(onChanged: () => notified++, owner: creator);
 
-    final first = creator.hold(r).value;
+    final first = creator.hold(r);
     expect(created, 1);
 
     creator.refresh();
@@ -26,7 +26,7 @@ void main() {
     expect(first.hits, 1);
     expect(notified, greaterThan(0));
 
-    final next = creator.hold(r).value;
+    final next = creator.hold(r);
     expect(identical(first, next), isFalse);
     expect(next.hits, 0);
   });
@@ -38,7 +38,7 @@ void main() {
       return ValueNotifierRef(0)..hold(ref);
     });
 
-    final node = creator.hold(Ref.weakRef()).value;
+    final node = creator.hold(Ref.weakRef());
     creator.refresh();
 
     expect(created, 1);
@@ -57,7 +57,7 @@ void main() {
       return RefreshProbe();
     });
 
-    live.hold(Ref.weakRef()).value;
+    live.hold(Ref.weakRef());
     expect(InstanceManager.creators.contains(live), isTrue);
     expect(InstanceManager.creators.contains(idle), isFalse);
 

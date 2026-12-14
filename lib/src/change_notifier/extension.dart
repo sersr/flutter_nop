@@ -119,3 +119,9 @@ extension NsDerivedAsyncExt<T> on Future<T> Function(Ref ref) {
     return .new(this);
   }
 }
+
+extension WatchExt on BuildContext {
+  T watch<T>(ValueListenableRef<T> ref) {
+    return ref.hold(ProviderContainerMixin.of(this).attach(this, T));
+  }
+}

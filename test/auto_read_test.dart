@@ -184,7 +184,10 @@ void main() {
   testWidgets('provider 槽位的 .value 在元素里自动订阅', (tester) async {
     final source = 0.val;
     final creator = InstanceCreator<int>((ref) => source.value);
-    final slot = creator.provider()();
+    // Warm the slot through a strong ref so `.value` has an instance to hand
+    // back; the read itself must not subscribe the element.
+    final keeper = Ref.strongRef(owner: creator);
+    expect(creator.hold(keeper), 0);
 
     var builds = 0;
 
@@ -193,7 +196,7 @@ void main() {
         textDirection: TextDirection.ltr,
         child: ((BuildContext context) {
           builds++;
-          return Text('${slot.value}');
+          return Text('${creator.value()}');
         }).ns,
       ),
     );
@@ -211,6 +214,7 @@ void main() {
 
     // Let the weak-holder grace window expire so no timer outlives the test.
     await tester.pumpWidget(const SizedBox());
+    keeper.dispose();
     await tester.pump(const Duration(seconds: 6));
   });
 }

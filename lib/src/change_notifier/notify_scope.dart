@@ -31,7 +31,7 @@ class NotifyScope extends Widget {
 }
 
 class NotifyScopeElement extends ComponentElement
-    with _NotifyScopeElementMixin {
+    with NotifyScopeElementMixin {
   new(NotifyScope super.widget);
 
   @override
@@ -73,21 +73,18 @@ class NotifyScopeElement extends ComponentElement
   }
 }
 
-mixin _NotifyScopeElementMixin on Element {
-  late final ProviderRef providerRef = ._inner(onChanged: markNeedsBuild);
-
-  @override
-  void mount(Element? parent, Object? newSlot) {
-    super.mount(parent, newSlot);
-    providerRef.resolveManager(this);
-  }
+mixin NotifyScopeElementMixin on Element {
+  late final ProviderRef providerRef = ._inner(
+    onChanged: markNeedsBuild,
+    owner: this,
+  );
 
   /// A rebuild re-records every edge it wants, so the previous ones go first.
   /// Without this a builder that stopped reading a provider would keep its ref
   /// registered on it for the whole life of the element.
   @override
   void performRebuild() {
-    providerRef.clearListeners();
+    providerRef._detachProviders();
     super.performRebuild();
   }
 

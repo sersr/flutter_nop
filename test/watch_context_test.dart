@@ -44,13 +44,12 @@ void main() {
       created++;
       return Box(ValueListenableRef<int>(notifier).hold(ref));
     });
-    final handle = creator.get();
 
     await tester.pumpWidget(
       Directionality(
         textDirection: TextDirection.ltr,
         child: Builder(
-          builder: (context) => Text('${handle.watch(context).value}'),
+          builder: (context) => Text('${creator.watch(context).value}'),
         ),
       ),
     );

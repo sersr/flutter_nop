@@ -3,18 +3,23 @@ part of 'notifier_scope.dart';
 /// The handle a provider keeps for one thing that reads it.
 ///
 /// When a provider is read, [RefListenableMixin.mount] stores this handle as a
-/// weak dependent, and later pushes changes back through [invalidate]. Every
-/// ref is weak: it never pins a provider, it only lets the provider notify it
-/// while it is alive. Build one with [Ref.weakRef], [Ref.providerRef] or
-/// [Ref.tempRef] — the class itself is not instantiable.
+/// dependent, and later pushes changes back through [invalidate]. Which kind it
+/// is decides whether the provider can be released: [WeakRef] and [TempRef]
+/// never pin it, [StrongRef] pins it until [dispose]. Build one with
+/// [Ref.weakRef], [Ref.strongRef], [Ref.providerRef] or [Ref.tempRef] — the
+/// class itself is not instantiable.
 abstract class Ref with ChangeNotifier {
-  new({this.debugLabel, this.isTempRef = false});
+  new({this.debugLabel});
+  factory strongRef({required Object owner, String? debugLabel}) =>
+      StrongRef(owner: owner, debugLabel: debugLabel);
   factory weakRef({String? debugLabel}) = WeakRef.new;
-  factory providerRef({required VoidCallback onChanged, String? debugLabel}) =
-      ProviderRef._inner;
+  factory providerRef({
+    required VoidCallback onChanged,
+    required Object owner,
+    String? debugLabel,
+  }) = ProviderRef._inner;
 
   factory tempRef({String? debugLabel}) = TempRef.new;
-
 
   final String? debugLabel;
 
@@ -43,14 +48,13 @@ abstract class Ref with ChangeNotifier {
     }
   }
 
-  /// `true` when this handle is weak by construction or has been closed.
+  /// `true` when this handle cannot pin a provider, so it has to be registered
+  /// as a weak edge.
   ///
-  /// Monotonic: it becomes `true` at construction ([WeakRef], [ElementRef]) or
-  /// through [dispose], and never goes back to `false`.
-  bool get isWeakRef => _disposed;
-
-  /// Weak from the start, see [WeakRef].
-  final bool isTempRef;
+  /// Decided by [owner] alone: a ref with nothing to tie its lifetime to cannot
+  /// be released reliably, so it never becomes a strong dependent. That is
+  /// exactly the case for [WeakRef] and [TempRef], which carry none.
+  bool get isWeakRef => owner == null;
 
   var _disposed = false;
 
@@ -72,6 +76,10 @@ abstract class Ref with ChangeNotifier {
   final _cacheKey = Object();
 
   bool get hasProviders;
+
+  /// The object this ref's lifetime follows, when it has one. Only a
+  /// [StrongRef] carries it; `null` for every other kind.
+  WeakReference<Object>? get owner => null;
 
   /// Registers [provider] as something this ref reads.
   void dependOn(RefListenableMixin provider) {}
@@ -142,6 +150,14 @@ mixin RefListenableMixin {
     if (_currentReader case final ref?) mount(ref);
   }
 
+  /// Refs that own a lifetime: kept alive here, and they keep the object alive.
+  ///
+  /// Only [StrongRef] (and its subclasses: [ProviderRef], [AttachRef]) ends up
+  /// here, keyed by [Ref._cacheKey]. [Ref.dispose] takes it out again, and so
+  /// does [_strongRefFinalizer] once the owner of a ref nobody closed is
+  /// collected — a provider with a strong ref is never released.
+  final _strongRefs = <Object, Ref>{};
+
   /// Refs that read this provider, keyed by [Ref._cacheKey] and held through a
   /// [WeakReference] so they can be collected. Entries are dropped by
   /// [_weakRefFinalizer] once the ref dies.
@@ -149,20 +165,50 @@ mixin RefListenableMixin {
 
   late final _weakRefFinalizer = Finalizer<Object>(removeWeakDependent);
 
-  bool get hasDependents => _weakRefs.isNotEmpty;
+  late final _strongRefFinalizer = Finalizer<Object>(removeStrongDependent);
 
-  bool get hasNoDependents => _weakRefs.isEmpty;
+  bool get hasDependents => _strongRefs.isNotEmpty || _weakRefs.isNotEmpty;
+
+  bool get hasNoDependents => _strongRefs.isEmpty && _weakRefs.isEmpty;
+
+  /// `true` when nothing strong reads this provider, i.e. when the holder is
+  /// allowed to demote or release the object. Strength is decided by
+  /// [_strongRefs] alone: weak readers, and the absence of any reader, never
+  /// make a provider strong.
+  bool get hasNoStrongReaders => _strongRefs.isEmpty;
+
+  bool get hasStrongRefs => _strongRefs.isNotEmpty;
 
   void addDependent(Ref ref) {
-    if (_weakRefs.containsKey(ref._cacheKey)) {
+    // No owner to bind the lifetime to: the edge can only be weak, otherwise
+    // nothing but an explicit `dispose` could ever release it.
+    final owner = ref.owner?.target;
+    if (owner == null) {
+      if (_weakRefs.containsKey(ref._cacheKey)) {
+        return;
+      }
+      _weakRefs[ref._cacheKey] = .new(ref);
+      _weakRefFinalizer.attach(ref, ref._cacheKey, detach: ref._cacheKey);
+      onDependentsChanged();
       return;
     }
-    _weakRefs[ref._cacheKey] = .new(ref);
-    _weakRefFinalizer.attach(ref, ref._cacheKey, detach: ref._cacheKey);
+
+    if (_strongRefs.containsKey(ref._cacheKey)) {
+      return;
+    }
+    _strongRefs[ref._cacheKey] = ref;
+    // A ref nobody disposes would pin this provider forever: the finalizer fires
+    // with the owner, so the edge dies with the object it belongs to.
+    _strongRefFinalizer.attach(owner, ref._cacheKey, detach: ref._cacheKey);
     onDependentsChanged();
   }
 
   void removeDependent(Ref ref) {
+    if (_strongRefs.remove(ref._cacheKey) != null) {
+      _strongRefFinalizer.detach(ref._cacheKey);
+      onDependentsChanged();
+      return;
+    }
     final v = _weakRefs.remove(ref._cacheKey);
     if (v != null) {
       _weakRefFinalizer.detach(ref._cacheKey);
@@ -173,6 +219,12 @@ mixin RefListenableMixin {
   void removeWeakDependent(Object key) {
     final v = _weakRefs.remove(key);
     if (v != null) {
+      onDependentsChanged();
+    }
+  }
+
+  void removeStrongDependent(Object key) {
+    if (_strongRefs.remove(key) != null) {
       onDependentsChanged();
     }
   }
@@ -196,11 +248,15 @@ mixin RefListenableMixin {
     // Every reader subscribes. A reader is released on its own schedule
     // (collect, demote, dispose), so skipping it here would leave a live
     // element on a stale object.
-    final refs = [
+    final strong = _strongRefs.values.toList();
+    final weak = [
       for (var e in _weakRefs.values)
         if (e.target case final Ref ref) ref,
     ];
-    for (var item in refs) {
+    for (var item in strong) {
+      item.invalidate();
+    }
+    for (var item in weak) {
       item.invalidate();
     }
   }
@@ -273,13 +329,31 @@ mixin RefProvidersMixin on Ref {
 /// every edge this handle read; [invalidate] is otherwise a no-op — a weak
 /// reader has no local rebuild to trigger.
 final class WeakRef extends Ref with RefProvidersMixin {
-  new({super.debugLabel}) : super(isTempRef: false);
+  new({super.debugLabel}) : super();
+}
 
+/// A [Ref] with a lifetime: it pins everything it reads.
+///
+/// Every edge is stored twice — here in [_providers] and in the provider's
+/// dependents — so a change reaches it, and a provider can tell from its
+/// `_strongRefs` that it must not be released. Strength ends through [dispose],
+/// which is mandatory: a strong ref left open keeps every provider it read alive
+/// for as long as it lives.
+///
+/// [owner] is the object this ref belongs to. The provider receiving it attaches
+/// a finalizer to that owner and drops the edge once the owner is collected,
+/// which is what keeps a ref nobody closed from pinning forever.
+final class StrongRef extends Ref with RefProvidersMixin {
+  new({required Object owner, super.debugLabel}) : owner = WeakReference(owner);
+
+  /// The object this ref's lifetime follows. Weak, so a ref never keeps its
+  /// owner alive.
   @override
-  bool get isWeakRef => true;
+  final WeakReference<Object> owner;
 
   static T run<T>(T Function(Ref ref) task) {
-    final ref = WeakRef();
+    final owner = Object();
+    final ref = StrongRef(owner: owner);
     var isFuture = false;
     try {
       final res = task(ref);
@@ -294,24 +368,67 @@ final class WeakRef extends Ref with RefProvidersMixin {
   }
 }
 
-/// The ref a [ProviderContainerManager] hands out for one element.
+/// An owner that can be told to rebuild.
 ///
-/// Weak like [WeakRef] — it never pins a provider — but [invalidate] rebuilds
-/// that element, which is what `creator.watch(context)` relies on.
-final class ElementRef extends Ref with RefProvidersMixin {
-  new(this.element) : super(isTempRef: false);
+/// The manager hands out one [AttachRef] per such owner, and [AttachRef.invalidate]
+/// maps onto [markNeedsBuild]. [mounted] is what decides whether that ref is
+/// still worth keeping.
+mixin Rebuildable {
+  void markNeedsBuild();
+  bool get mounted;
+}
 
-  final WeakReference<Element> element;
+/// The ref a [ProviderContainerManager] hands out for one attached owner.
+///
+/// Strong: the manager owns its lifetime and disposes it once the owner
+/// unmounts or is collected, so the providers this owner read are pinned for
+/// exactly as long as the owner exists. [invalidate] rebuilds that owner, which
+/// is what `creator.watch(context)` relies on.
+final class AttachRef extends StrongRef {
+  new(Object owner) : super(owner: owner);
 
-  @override
-  bool get isWeakRef => true;
+  bool get mounted {
+    final target = owner.target;
+    if (target == null) return false;
+    switch (target) {
+      case Rebuildable target:
+        return target.mounted;
+      case Element target:
+        return target.mounted;
+      case State state:
+        return state.mounted;
+      case ChangeNotifier target:
+        return target.hasListeners;
+      case _:
+        return true;
+    }
+  }
 
   @override
   void invalidate() {
     if (_disposed) return;
     super.invalidate();
-    final target = element.target;
-    if (target != null && target.mounted) target.markNeedsBuild();
+    markNeedsBuild();
+  }
+
+  void markNeedsBuild() {
+    final target = owner.target;
+    if (target == null) return;
+    switch (target) {
+      case Rebuildable target when target.mounted:
+        target.markNeedsBuild();
+      case Element target when target.mounted:
+        target.markNeedsBuild();
+      case State state when state.mounted:
+        if (state.context case Element element when element.mounted) {
+          element.markNeedsBuild();
+        } else {
+          // ignore: invalid_use_of_protected_member
+          state.setState(() {});
+        }
+      case ChangeNotifier target when target.hasListeners:
+        target.notifyListeners();
+    }
   }
 }
 
@@ -322,7 +439,7 @@ final class ElementRef extends Ref with RefProvidersMixin {
 /// grace countdown for it, so a provider kept alive only by `tempRef` reads is
 /// released one `grace` after the last of them.
 final class TempRef extends Ref {
-  new({super.debugLabel}) : super(isTempRef: true);
+  new({super.debugLabel}) : super();
   @override
   bool get hasProviders => false;
 
@@ -333,7 +450,11 @@ final class TempRef extends Ref {
 }
 
 final class ProviderRefParams<P> extends ProviderRef {
-  new _inner({required super.onChanged, required this.params}) : super._inner();
+  new _inner({
+    required super.onChanged,
+    required this.params,
+    required super.owner,
+  }) : super._inner();
 
   /// Typed parameters of this ref. `InstanceCreatorParams` uses them as part
   /// of the cache key, so two refs with different [params] never share an
@@ -344,21 +465,10 @@ final class ProviderRefParams<P> extends ProviderRef {
 /// A [Ref] that belongs to a container: it registers itself to one
 /// [ProviderContainerManager], which lets a container invalidate reach every ref
 /// below it.
-final class ProviderRef extends Ref
-    with RefProvidersMixin, ProviderContainerMixin {
-  new _inner({required this.onChanged, super.debugLabel}) : super();
+final class ProviderRef extends StrongRef {
+  new _inner({required this.onChanged, required super.owner, super.debugLabel});
 
   final VoidCallback onChanged;
-
-  /// Binds this ref to the nearest container: the enclosing
-  /// [ProviderContainer] scope, or [ProviderContainerManager.global].
-  void resolveManager(BuildContext? context) {
-    if (_manager != null) return;
-    if (isWeakRef) return;
-    if (_disposed) return;
-
-    attachManager(ProviderContainerMixin.of(context));
-  }
 
   @override
   void invalidate() {
@@ -367,25 +477,5 @@ final class ProviderRef extends Ref
     try {
       onChanged();
     } catch (_) {}
-  }
-
-  void clearListeners() {
-    final list = List.of(_providers);
-    _providers.clear();
-    for (var item in list) {
-      item.removeDependent(this);
-    }
-  }
-
-  @override
-  void invalidateAll() {
-    invalidate();
-  }
-
-  /// Leaves the manager first, then closes like [Ref.dispose].
-  @override
-  void dispose() {
-    detachManager();
-    super.dispose();
   }
 }

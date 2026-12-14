@@ -10,7 +10,7 @@ void main() {
       return ValueNotifierRef(ref.params)..hold(ref);
     });
 
-    final node = creator.hold(Ref.weakRef(), 1).value;
+    final node = creator.hold(Ref.weakRef(), 1);
     expect(created, 1);
     expect(node.value, 1);
 
@@ -21,7 +21,7 @@ void main() {
     expect(created, 1);
     expect(node.value, 5);
     expect(identical(creator.read(1), node), isTrue);
-    expect(identical(creator.hold(Ref.weakRef(), 1).value, node), isTrue);
+    expect(identical(creator.hold(Ref.weakRef(), 1), node), isTrue);
   });
 
   test('node 产物的 refresh 不会重建', () {
@@ -31,7 +31,7 @@ void main() {
       return ValueNotifierRef(0)..hold(ref);
     });
 
-    final node = creator.hold(Ref.weakRef()).value;
+    final node = creator.hold(Ref.weakRef());
     creator.refresh();
     expect(created, 1);
     expect(identical(creator.read(), node), isTrue);
@@ -56,7 +56,7 @@ void main() {
     await tester.pumpWidget(
       Ns((context, ref) {
         builds++;
-        final v = creator.hold(ref).value;
+        final v = creator.hold(ref);
         return Text('${v.value}', textDirection: TextDirection.ltr);
       }),
     );
@@ -83,13 +83,13 @@ void main() {
     });
 
     final ref = Ref.weakRef();
-    final node = creator.hold(ref).value;
+    final node = creator.hold(ref);
     expect(created, 1);
 
     await tester.pump(const Duration(seconds: 10));
 
     expect(created, 1);
-    expect(identical(creator.hold(ref).value, node), isTrue);
+    expect(identical(creator.hold(ref), node), isTrue);
   });
 
   testWidgets('最后一个 ref 离开后过 grace 释放，再读会重建', (tester) async {
@@ -99,15 +99,15 @@ void main() {
       return ValueNotifierRef(0);
     });
 
-    final ref = Ref.providerRef(onChanged: () {});
-    final node = creator.hold(ref).value;
+    final ref = Ref.providerRef(onChanged: () {}, owner: creator);
+    final node = creator.hold(ref);
     expect(created, 1);
 
     ref.dispose();
     await tester.pump(const Duration(seconds: 6));
 
-    final nextRef = Ref.providerRef(onChanged: () {});
-    final next = creator.hold(nextRef).value;
+    final nextRef = Ref.providerRef(onChanged: () {}, owner: creator);
+    final next = creator.hold(nextRef);
     expect(created, 2);
     expect(identical(next, node), isFalse);
 

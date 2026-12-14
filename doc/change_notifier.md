@@ -22,9 +22,9 @@ Everything described here lives in `lib/src/change_notifier/`.
 | `ProviderMixin` + `_InstanceSlotMixin` + `_ProviderInstance` | `provider.dart` | instance lifetime on the provider side |
 | `CreatorMixin` / `InstanceCreator` / `InstanceCreatorParams` | `provider_creator.dart` | cache + factory + read API + cycle detection |
 | `InstanceManager` | `provider_creator.dart` | registry of live creators, global refresh |
-| `ProviderHandle` | `provider.dart` | lazy provider handle: `value` / `watch` / `refresh` / `dispose` |
+| `ProviderMixin` / `ProviderBase` | `provider.dart`, `provider_base.dart` | read API of one instance, and the base class objects get |
 | `CreationFrame` / `CircularDependencyError` / `ProviderNotReadyError` | `provider_error.dart` | creation cycle detection and errors |
-| `Ref` / `WeakRef` / `ProviderRef` / `ElementRef` / `TempRef` | `ref.dart` | the reader handle |
+| `Ref` / `WeakRef` / `ProviderRef` / `AttachRef` / `TempRef` | `ref.dart` | the reader handle |
 | `ProviderContainerManager` | `provider_container.dart` | invalidate fan-out per subtree / globally |
 
 Contents: [1 reading](#1-reading) · [2 notifiers](#2-notifiers) ·
@@ -46,7 +46,7 @@ the read happens outside any scope:
 
 `hold(ref)` is the form used inside a factory (the factory's ref), inside a
 builder (`ref` from a `.ns` provider builder) and inside a `ProviderBase`
-(its own `ref`). `watch(context)` is the form used by a widget that has no ref of its
+(its own `selfRef`). `watch(context)` is the form used by a widget that has no ref of its
 own.
 
 ```dart
@@ -216,17 +216,18 @@ A factory that declares no edge has no use for the ref, so it can skip it —
 `InstanceCreator<T>.withoutRef(T Function())`, and for the parameterised
 form `InstanceCreatorParams<T, P>.withoutRef(T Function(P params))`, where the
 params still pick the cache key. The provider then never rebuilds itself; what
-its methods read later goes through its own `ProviderBase.ref` or `read()`.
+its methods read later goes through its own `ProviderBase.selfRef` or `read()`.
 
 ### Node products
 
 When `T` is a live node (a `RefListenableMixin`: `NotifierRef`, `NotifierRefAsync`,
 `ValueNotifierRef`, `ValueListenableRef`, and anything built on them), the slot
-is a per-key holder. The node owns its change graph — it recomputes itself and
-notifies the refs and elements watching it — so the slot never rebuilds it and
-never demotes it to a weak reference. Holding works like a value slot otherwise:
-the node is pinned strongly while at least one ref is attached to the slot, and
-dropped one grace window (5s) after the last one goes.
+is a per-key holder with the same lifecycle as a value slot — see §5. The one
+difference is that it never rebuilds a node that is still on it: a node owns its
+change graph and recomputes itself, so replacing it would only change its
+identity. Holding, demoting and closing are shared, so a strong ref pins the
+node, one grace window (5s) after the last strong ref it moves to the weak slot,
+and one grace after nobody reads through it the slot closes.
 
 ```dart
 final storage = InstanceCreatorParams<ValueNotifierRef<int>, String>(
@@ -243,12 +244,14 @@ What that means in practice:
   stays inert instead of recreating the node on every change;
 - `refresh()` on such a creator only logs and returns — the product rebuilds
   itself, so publish through the node (`node.refresh()` forces one notify);
-- once released, the next read builds a **new** node from the same factory, so a
-  place that keeps a node around must also keep a ref on it (`hold`/`watch`);
-  a node kept without a ref keeps working on its own, but it is no longer the one
-  the slot hands out;
-- the slot itself is not closed and the node is not disposed on release — an
-  outside holder keeps working, it is just no longer the cached one;
+- once the slot closes, the next read builds a **new** node from the same factory,
+  so a place that keeps a node around must also keep a ref on it
+  (`hold`/`watch`); a node read through a ref that has since gone keeps working
+  on its own, it is just no longer the one the slot hands out;
+- closing the slot does not dispose the node — an outside holder keeps working on
+  it. A value slot retires the object it drops if it is a `ProviderBase`
+  (`onDispose`, `close`, its own `ref`) and only drops anything else; a node slot
+  drops it either way;
 - `ProviderBase` is **not** a node (`StrongProviderBase` is the one that adds
   `StrongNotifierMixin`): it keeps the rebuild lifecycle, `onInit`/`onDispose`,
   and the grace timers.
@@ -257,51 +260,42 @@ What that means in practice:
 
 | where | call | returns |
 | --- | --- | --- |
-| a widget that owns a ref (`.ns` provider builder) | `SettingController.provider.hold(ref).value` | `SettingController` |
+| a widget that owns a ref (`.ns` provider builder) | `SettingController.provider.hold(ref)` | `SettingController` |
 | a widget that just needs the value | `SettingController.provider.watch(context)` | `SettingController` |
-| inside a provider factory | `SettingController.provider.hold(ref).value` | `SettingController` |
-| inside a `ProviderBase` method | `SettingController.provider.hold(ref).value` | `SettingController` |
-| a handle to keep around | `SettingController.provider.get()` | `ProviderHandle<SettingController>` |
+| inside a provider factory | `SettingController.provider.hold(ref)` | `SettingController` |
+| inside a `ProviderBase` method | `SettingController.provider.hold(selfRef)` | `SettingController` |
+| no edge at all | `SettingController.provider.read()` | `SettingController` |
 
-`get()` and `hold()` are lazy: they only build a handle, the instance is created
-when `.value` (or the handle's `.watch`) runs. `read()` and `watch(context)`
-return the value directly.
+Every one of them builds the instance on first use and returns it directly.
+`value()` is the exception: it only peeks at an instance that is already ready
+and never creates one.
 
-`watch(context)` reads through a **weak** `ElementRef`: it does not keep the
-provider alive, but it does subscribe the element — when the provider is
-rebuilt, the element is marked for a rebuild.
+`watch(context)` reads through the element's `AttachRef`: a **strong** ref the
+[`ProviderContainerManager`] owns and disposes with the element, so the provider
+lives as long as the element does, and a change to it marks the element for a
+rebuild.
 
-### ProviderHandle
+### Cache keys
 
-`get()` / `hold()` hand back a `ProviderHandle<T>`: a lazy provider thunk plus
-one `Ref`.
-
-| member | what it does |
-| --- | --- |
-| `value` | reads through the handle's ref, recording the dependency |
-| `watch(context)` | attaches the handle's ref to the element, then reads |
-| `refresh()` | rebuilds that one provider once |
-| `addListener` / `removeListener` | listen to that provider being recreated |
-| `dispose()` | closes the handle's ref |
-
-A handle does not own the provider — the dependents and the holder slot do
-(see [5](#5-lifecycle)).
-
-With parameters (`InstanceCreatorParams<T, P>`):
+Every read takes `group` / `key` on the side; with parameters the params comes
+first, and `key` wins over it in the cache key:
 
 ```dart
 final profileCreator =
     InstanceCreatorParams<ProfileController, String>(ProfileController.new);
 
-profileCreator.hold(ref, 'abc').value;      // cache key: (null, 'abc')
-profileCreator.read('abc');                 // one-shot read
-profileCreator.get('abc').value;            // (null, 'abc')
-profileCreator.get('abc', group: 'editor'); // (editor, 'abc')
-profileCreator.get('abc', key: 'shared');   // (null, 'shared')
+profileCreator.hold(ref, 'abc');                  // cache key: (null, 'abc')
+profileCreator.read('abc');                       // one-shot read
+profileCreator.value('abc');                      // peek, never builds
+profileCreator.hold(ref, 'abc', group: 'editor'); // (editor, 'abc')
+profileCreator.hold(ref, 'abc', key: 'shared');   // (null, 'shared')
 ```
 
-`key` wins over `params` in the cache key, which is how several params can share
-one instance.
+Two params can share one instance by passing the same `key`, and `group` keeps
+unrelated uses of the same params apart.
+
+No read hands back a handle: it returns the instance itself, and the slot keeps
+owning it (see [5](#5-lifecycle)).
 
 ### Cycle detection
 
@@ -316,29 +310,32 @@ that is the async-factory case.
 
 A provider instance is created on first access and lives in the creator's cache.
 
-- **Readers**: every ref (`WeakRef`, `ProviderRef`, `ElementRef`, a handle) is
-  stored as a `WeakReference` in `_weakRefs`, so no reader pins a provider.
+- **Weak readers**: a ref without an owner (`WeakRef`, a handle) is stored as a
+  `WeakReference` in `_weakRefs`, so it never pins a provider;
+  `_weakRefFinalizer` drops the entry once that ref is collected.
+- **Strong readers**: a ref with an owner (`ProviderRef`, `AttachRef`,
+  `StrongRef`) is held in `_strongRefs` and pins the object until it is disposed;
+  `_strongRefFinalizer` drops the entry when the owner is collected without
+  disposing it. A provider with a strong ref is neither demoted nor closed.
 - **`Ref.tempRef()`**: registers nothing. It still counts as a read — see the
   timers below.
 
-`RefListenableMixin` owns the dependents in one map: `_weakRefs` is keyed by
-`Ref._cacheKey` and holds a `WeakReference<Ref>`; `_weakRefFinalizer` drops the
-entry once that ref is collected. `_InstanceSlotMixin` owns the holder, which is
-always in exactly one state:
+`RefListenableMixin` owns both sets, keyed by `Ref._cacheKey`.
+`_InstanceSlotMixin` owns the holder, which is always in exactly one state:
 
 | state | invariant | entered by |
 | --- | --- | --- |
-| `_Hold.none` | no object, slot still open | `_onWeakCollected`, `_becomeWeak` of an unweakable value |
-| `_Hold.strong` | `_strongSlot` holds it, kept alive | `_build` / `_init` |
+| `_Hold.none` | no object, slot still open | `_build`, `_onWeakCollected`, `_promote` or `_becomeWeak` of a value the weak slot cannot take |
+| `_Hold.strong` | `_strongSlot` holds it, kept alive | `_init` (value slot) / `_adopt` (node slot), `_promote` |
 | `_Hold.weak` | `_weakSlot` holds it; only `_weakFinalizer` sees it die | `_becomeWeak` |
 
-Every change of the dependent set funnels through `_syncSlot`, which runs two
-grace timers, both `grace` (5s):
+Every change of the dependent set funnels through `_syncSlot`:
 
-| timer | (re)started when | what it does |
-| --- | --- | --- |
-| `_weakTimer` | only readers are left | `_becomeWeak()`: move the object from `_strongSlot` into `_weakSlot` and attach `_weakFinalizer` |
-| `_closeTimer` | no readers at all | `_dispose()`: close the object, run its hooks, drop the cache entry |
+| dependents | what happens |
+| --- | --- |
+| at least one strong ref | both countdowns are cancelled, and a demoted object is promoted back from `_weakSlot` |
+| only weak readers | `_weakTimer` (`grace`, 5s) → `_becomeWeak()`: move the object from `_strongSlot` into `_weakSlot` and attach `_weakFinalizer` |
+| none | `_closeTimer` (`grace`, 5s) → `_dispose()`: drop the cache entry, retiring a `ProviderBase` on a value slot and only dropping a node |
 
 Both countdowns restart from zero on every ref that comes in, a `tempRef` read
 included (`onTempRead`): a grace window only expires `grace` after the
@@ -351,8 +348,9 @@ object on the spot when no reader is registered at all (there is nobody to tell
 and the cache entry is stale, so the next read builds a fresh one); otherwise it
 rebuilds once and compares the result with the object that was on the slot: when
 the factory hands back the same object (`identical`) or an equal one (`==`), no
-dependent is notified. Every reader is notified — a reader cannot pin the
-provider, but a mounted element still has to rebuild on the new object.
+dependent is notified. Every reader is notified — a weak reader cannot pin the
+provider, a strong one keeps it alive, and both still have to rebuild on the new
+object.
 A `ProviderBase` rebuilds like any other object. If the factory hands back the
 same instance the shortcut still applies; a new instance replaces the old one,
 and the old one is closed on the spot: `close()`, `onDispose`, then its own `ref`
@@ -388,8 +386,8 @@ alive.
 | ref | created by | who closes it |
 | --- | --- | --- |
 | `WeakRef` | `Ref.weakRef()` | nobody, the entry goes away with the ref |
-| `ProviderRef` | `.ns` provider builder, `ProviderBase.ref` | its owner, see below |
-| `ElementRef` | `creator.watch(context)`, `ProviderHandle.watch` | the element / its finalizer |
+| `ProviderRef` | `.ns` provider builder, `ProviderBase.selfRef` | its owner, see below |
+| `AttachRef` | `creator.watch(context)` | the element / its finalizer |
 
 `ProviderRef` has a lifetime, but only for **invalidate registration** and for
 telling its owner to rebuild; it does not pin a provider:
@@ -468,8 +466,9 @@ screen rebuilds through `invalidateAll()` without touching providers.
   `provider.read()` when even a scoped read must not subscribe, and `hold(ref)` /
   `watch(context)` when you want the edge spelled out — and when the read
   happens after an `await`, which is outside every scope.
-- `hold` means two different things by receiver: `creator.hold(ref)` returns a
-  `ProviderHandle`, `notifier.hold(ref)` returns the value.
+- `hold` returns the object itself either way: `creator.hold(ref)` hands back
+  the instance the slot owns, `notifier.hold(ref)` hands back the notifier's
+  value.
 - `AList` / `AMap` mostly publish unconditionally — `addAll([])`, a no-op
   `sort()` or a `removeWhere` that matches nothing still triggers rebuilds —
   while the comparing mutators stay silent (see [2](#2-notifiers)). The no-op
@@ -481,12 +480,12 @@ screen rebuilds through `invalidateAll()` without touching providers.
   provider; use a notifier as the shared source.
 - A derived `NotifierRef` has no owner: call `dispose()` when the object that
   declared it goes away, or its edges and retry timer outlive it.
-- `get()` / `hold()` are lazy. They do not create anything until `.value` runs.
+- `hold` / `read` / `watch` build on first use; `value()` never builds.
 - `creator.value()` returns `null` while the instance is being created or after a
   failed creation; it never throws `LateInitializationError`.
 - `getError` / `value` look the instance up by `(group, key ?? params)`; pass the
   same `key` you read with.
-- `watch(context)` attaches a weak `ElementRef`: the provider is not pinned, but
+- `watch(context)` attaches a weak `AttachRef`: the provider is not pinned, but
   the element does rebuild when the provider changes.
 - A `dispose()`d `Ref` is closed for good: it cannot be reattached to a provider
   or reused as a reader.
