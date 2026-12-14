@@ -12,7 +12,6 @@ mixin NotifierRefMixin on RefNodeMixin<ProviderRef> {
   /// `onChanged` -> [handleInvalidated], and a notifier that re-enters its own
   /// dirty path on every publish (`NotifierRef` recomputing) would never settle.
   void notifyListeners() {
-    childRef.update();
     markNeedsRecreate();
   }
 
@@ -263,11 +262,11 @@ mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
     return _value;
   }
 
-  T? watch(BuildContext context) {
-    assert(context.mounted && context is Element, Log.w(context));
-    childRef.attach(context, T);
-    return _peek;
-  }
+  // T? watch(BuildContext context) {
+  //   assert(context.mounted && context is Element, Log.w(context));
+  //   childRef.attach(context, T);
+  //   return _peek;
+  // }
 
   T? hold(Ref ref) {
     mount(ref);
@@ -377,12 +376,12 @@ class NotifierRef<T>
     return _peek as T;
   }
 
-  @override
-  T watch(BuildContext context) {
-    assert(context.mounted && context is Element, Log.w(context));
-    childRef.attach(context, T);
-    return _readNow();
-  }
+  // @override
+  // T watch(BuildContext context) {
+  //   assert(context.mounted && context is Element, Log.w(context));
+  //   childRef.attach(context, T);
+  //   return _readNow();
+  // }
 
   @override
   T hold(Ref ref) {

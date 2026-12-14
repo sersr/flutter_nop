@@ -6,7 +6,7 @@ class ValueListenableRef<T>
         RefNodeMixin<ProviderRef>,
         NotifierRefMixin,
         ValueListenableRefMixin<T> {
-  new _(this._parent) {
+  new _(this.parent) {
     _listen();
   }
 
@@ -37,7 +37,7 @@ class ValueListenableRef<T>
 
   void _listen() {
     try {
-      _parent.addListener(notifyListeners);
+      parent.addListener(notifyListeners);
     } catch (e) {
       if (noplogEnabled) {
         nopLog.w(e);
@@ -45,36 +45,37 @@ class ValueListenableRef<T>
     }
   }
 
-  final ValueListenable<T> _parent;
+  final ValueListenable<T> parent;
+
 
   @override
   T get value {
     _autoHold();
-    return _parent.value;
+    return parent.value;
   }
 
   @override
   set value(T v) {
-    if (_parent case ValueNotifier<T> n) {
+    if (parent case ValueNotifier<T> n) {
       n.value = v;
     }
   }
 
-  @override
-  T watch(BuildContext context) {
-    childRef.attach(context, T);
-    return _parent.value;
-  }
+  // @override
+  // T watch(BuildContext context) {
+  //   childRef.attach(context, T);
+  //   return parent.value;
+  // }
 
   @override
   T hold(Ref ref) {
     mount(ref);
-    return _parent.value;
+    return parent.value;
   }
 
   @override
   void dispose() {
-    _parent.removeListener(notifyListeners);
+    parent.removeListener(notifyListeners);
     super.dispose();
   }
 }
@@ -82,7 +83,8 @@ class ValueListenableRef<T>
 class ValueNotifierRefDelegate<T> extends ValueListenableRef<T> {
   new(ValueNotifier<T> super.parent) : super._();
 
-  ValueNotifier<T> get parent => _parent as ValueNotifier<T>;
+  @override
+  ValueNotifier<T> get parent => super.parent as ValueNotifier<T>;
 
   @override
   set value(T v) {
@@ -101,7 +103,7 @@ mixin ValueListenableRefMixin<T> on RefListenableMixin, NotifierRefMixin {
   /// Publish a new value: watched elements first, then the dependents.
   void notify() => notifyListeners();
 
-  T watch(BuildContext context);
+  // T watch(BuildContext context);
 }
 
 class ValueNotifierRef<T extends Object?>
@@ -126,13 +128,7 @@ class ValueNotifierRef<T extends Object?>
     _value = v;
     notifyListeners();
   }
-
-  @override
-  T watch(BuildContext context) {
-    childRef.attach(context, T);
-    return _value;
-  }
-
+ 
   @override
   T hold(Ref ref) {
     mount(ref);

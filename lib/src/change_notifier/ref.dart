@@ -7,7 +7,7 @@ part of 'notifier_scope.dart';
 /// ref is weak: it never pins a provider, it only lets the provider notify it
 /// while it is alive. Build one with [Ref.weakRef], [Ref.providerRef] or
 /// [Ref.tempRef] — the class itself is not instantiable.
-abstract class Ref with ChangeNotifier, ContextManager {
+abstract class Ref with ChangeNotifier {
   new({this.debugLabel, this.isTempRef = false});
   factory weakRef({String? debugLabel}) = WeakRef.new;
   factory providerRef({required VoidCallback onChanged, String? debugLabel}) =
@@ -15,7 +15,7 @@ abstract class Ref with ChangeNotifier, ContextManager {
 
   factory tempRef({String? debugLabel}) = TempRef.new;
 
-  @override
+
   final String? debugLabel;
 
   /// Returns a handle on the same provider that reads through this ref.
@@ -24,14 +24,9 @@ abstract class Ref with ChangeNotifier, ContextManager {
   /// provider, so a change upstream reaches whatever this ref rebuilds, and
   /// `dispose()` on the result closes this ref too. Only the provider closure is
   /// reused — [handle]'s `group` / `key` and its own ref are not carried over.
-  ProviderHandle<T> watch<T>(ProviderHandle<T> handle) {
-    return .new(handle.provider, this);
-  }
-
-  @override
-  ElementValue create(Element element) {
-    return .new(.new(element), this);
-  }
+  // ProviderHandle<T> watch<T>(ProviderHandle<T> handle) {
+  //   return .new(handle.provider, this);
+  // }
 
   /// Marks this reader stale: notifies its own listeners and rebuilds the
   /// elements attached to it.
@@ -43,7 +38,6 @@ abstract class Ref with ChangeNotifier, ContextManager {
     if (_disposed) return;
     try {
       notifyListeners();
-      update();
     } catch (e, s) {
       Log.e('$e\n$s');
     }
@@ -53,7 +47,6 @@ abstract class Ref with ChangeNotifier, ContextManager {
   ///
   /// Monotonic: it becomes `true` at construction ([WeakRef], [ElementRef]) or
   /// through [dispose], and never goes back to `false`.
-  @override
   bool get isWeakRef => _disposed;
 
   /// Weak from the start, see [WeakRef].
@@ -71,7 +64,6 @@ abstract class Ref with ChangeNotifier, ContextManager {
     if (_disposed) return;
     _disposed = true;
     _detachProviders();
-    clearContext();
     super.dispose();
   }
 
@@ -104,6 +96,13 @@ final _readers = <Ref>[];
 /// The scope a `.value` read should subscribe to, `null` for a plain read.
 Ref? get _currentReader => _readers.isEmpty ? null : _readers.last;
 
+/// Whether a plain `.value` read subscribes the scope that is reading it.
+///
+/// Global switch, on by default: `false` turns auto-read off for every node at
+/// once, e.g. while bootstrapping or in a test. A read subscribes only when this
+/// and the node's own [RefListenableMixin.autoHoldEnabled] are both `true`.
+bool autoHoldEnabledGlobal = true;
+
 /// Something a [Ref] can read and be notified by: the provider side of an edge.
 ///
 /// Naming follows [Listenable]: a listener listens, a listenable is listened to.
@@ -124,12 +123,22 @@ mixin RefListenableMixin {
     }
   }
 
+  /// Whether a plain `.value` read subscribes the scope that is reading it.
+  ///
+  /// Per node, on by default. Set it to `false` on one node and that node's
+  /// `.value` only reads — every edge has to be declared explicitly with
+  /// `hold(ref)` / `watch(context)`. `read()` / `TempRef` already behave this
+  /// way regardless of the switch.
+  bool autoHoldEnabled = true;
+
   /// Subscribes the scope reading right now, so a plain `.value` inside a
   /// build, a factory or a node recompute behaves like `hold(ref)`.
   ///
   /// Outside any scope ([_currentReader] is null) it does nothing: a top-level
-  /// read stays inert.
+  /// read stays inert. Skipped entirely while [autoHoldEnabledGlobal] or
+  /// [autoHoldEnabled] is `false`.
   void _autoHold() {
+    if (!autoHoldEnabledGlobal || !autoHoldEnabled) return;
     if (_currentReader case final ref?) mount(ref);
   }
 

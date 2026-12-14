@@ -26,36 +26,36 @@ mixin ProviderMixin<T> on RefListenableMixin {
 /// [value] reads again through that ref, so a read here records the dependency;
 /// [dispose] closes the ref. It does not own the provider — the dependents and
 /// the holder slot do.
-final class ProviderHandle<T> {
-  new(this.provider, [Ref? ref]) : ref = ref ?? .weakRef();
+// final class ProviderHandle<T> {
+//   new(this.provider, [Ref? ref]) : ref = ref ?? .weakRef();
 
-  final ProviderMixin<T> Function() provider;
-  final Ref ref;
+//   final ProviderMixin<T> Function() provider;
+//   final Ref ref;
 
-  T get value => provider().get(ref);
+//   T get value => provider().get(ref);
 
-  T watch(BuildContext context) {
-    assert(context.mounted && context is Element, Log.w(context));
-    final attached = ref.attach(context, T);
-    return provider().get(attached);
-  }
+//   T watch(BuildContext context) {
+//     assert(context.mounted && context is Element, Log.w(context));
+//     final attached = ref.attach(context, T);
+//     return provider().get(attached);
+//   }
 
-  void refresh() {
-    provider().refresh();
-  }
+//   void refresh() {
+//     provider().refresh();
+//   }
 
-  void addListener(VoidCallback listener) {
-    ref.addListener(listener);
-  }
+//   void addListener(VoidCallback listener) {
+//     ref.addListener(listener);
+//   }
 
-  void removeListener(VoidCallback listener) {
-    ref.removeListener(listener);
-  }
+//   void removeListener(VoidCallback listener) {
+//     ref.removeListener(listener);
+//   }
 
-  void dispose() {
-    ref.dispose();
-  }
-}
+//   void dispose() {
+//     ref.dispose();
+//   }
+// }
 
 typedef ProviderMixinCallback<T> = ProviderMixin<T> Function();
 

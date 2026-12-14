@@ -181,9 +181,13 @@ mixin ContextManager {
   /// One element, one weak ref that can rebuild it: a plain [Ref] never reaches
   /// the element, so a provider recreate would leave the widget stale.
   Ref attach(BuildContext context, Object debugObj) {
-    if (!context.mounted) return .weakRef();
+    if (!context.mounted) {
+      Log.w('.... !mounted ${context.hashCode}');
+      return .weakRef();
+    }
 
     if (context is! Element) {
+      Log.w('.... !Element ${context.hashCode}');
       Log.e('error: $context must a Element.');
       return .weakRef();
     }

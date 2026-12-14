@@ -10,6 +10,7 @@ class CreatorMixin<T, P> {
 
   final T Function(ProviderRefParams<P> ref) _factory;
   late final _caches = <(Object? group, Object? params), _Slot<T, P>>{}.aMap
+    ..autoHoldEnabled = false
     ..hold(_ref);
   late final _ref = Ref.providerRef(onChanged: _onChanged);
   void _onChanged() {
@@ -107,9 +108,9 @@ final class InstanceCreator<T> extends CreatorMixin<T, void> {
   /// ```
   InstanceCreator.withoutRef(T Function() create) : super((_) => create());
 
-  ProviderHandle<T> get({Object? group, Object? key}) {
-    return .new(() => _slotFor(group, null, key));
-  }
+  // ProviderHandle<T> get({Object? group, Object? key}) {
+  //   return .new(() => _slotFor(group, null, key));
+  // }
 
   T watch(BuildContext context, {Object? group, Object? key}) {
     final container = ProviderContainerMixin.of(context);
@@ -117,8 +118,8 @@ final class InstanceCreator<T> extends CreatorMixin<T, void> {
     return _slotFor(group, null, key).get(ref);
   }
 
-  ProviderHandle<T> hold(Ref ref, {Object? group, Object? key}) {
-    return .new(() => _slotFor(group, null, key), ref);
+   T hold(Ref ref, {Object? group, Object? key}) {
+    return  _slotFor(group, null, key).get(ref);
   }
 
   ProviderMixinCallback<T> provider({Object? group, Object? key}) {
@@ -164,9 +165,9 @@ final class InstanceCreatorParams<T, P extends Object>
   InstanceCreatorParams.withoutRef(T Function(P params) create)
     : super((ref) => create(ref.params));
 
-  ProviderHandle<T> get(P params, {Object? group, Object? key}) {
-    return .new(() => _slotFor(group, params, key));
-  }
+  // ProviderHandle<T> get(P params, {Object? group, Object? key}) {
+  //   return .new(() => _slotFor(group, params, key));
+  // }
 
   T watch(BuildContext context, P params, {Object? group, Object? key}) {
     final container = ProviderContainerMixin.of(context);
@@ -174,8 +175,8 @@ final class InstanceCreatorParams<T, P extends Object>
     return _slotFor(group, params, key).get(ref);
   }
 
-  ProviderHandle<T> hold(Ref ref, P params, {Object? group, Object? key}) {
-    return .new(() => _slotFor(group, params, key), ref);
+  T hold(Ref ref, P params, {Object? group, Object? key}) {
+    return _slotFor(group, params, key).get(ref);
   }
 
   ProviderMixinCallback<T> provider(P params, {Object? group, Object? key}) {

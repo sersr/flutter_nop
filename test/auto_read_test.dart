@@ -87,6 +87,43 @@ void main() {
     expect(find.text('0'), findsOneWidget, reason: 'no scope, no subscription');
   });
 
+  testWidgets('autoHoldEnabled 节点开关与全局开关都能关掉自动订阅', (tester) async {
+    final node = 0.val;
+    node.autoHoldEnabled = false;
+    autoHoldEnabledGlobal = false;
+    addTearDown(() {
+      node.autoHoldEnabled = true;
+      autoHoldEnabledGlobal = true;
+    });
+
+    Widget build() => ((BuildContext context) => Text('${node.value}')).ns;
+
+    await tester.pumpWidget(
+      Directionality(textDirection: TextDirection.ltr, child: build()),
+    );
+    expect(find.text('0'), findsOneWidget);
+
+    node.value = 1;
+    await tester.pump();
+    expect(find.text('0'), findsOneWidget, reason: 'both switches off');
+
+    autoHoldEnabledGlobal = true;
+    node.value = 2;
+    await tester.pump();
+    expect(find.text('0'), findsOneWidget, reason: 'the node still opted out');
+
+    node.autoHoldEnabled = true;
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(
+      Directionality(textDirection: TextDirection.ltr, child: build()),
+    );
+    expect(find.text('2'), findsOneWidget);
+
+    node.value = 3;
+    await tester.pump();
+    expect(find.text('3'), findsOneWidget, reason: 'both switches on: subscribes');
+  });
+
   testWidgets('派生节点的 builder 里 .value 自动 hold', (tester) async {
     final a = 1.val;
     final b = 2.val;
