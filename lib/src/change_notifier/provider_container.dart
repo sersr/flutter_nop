@@ -8,9 +8,11 @@ part of 'notifier_scope.dart';
 mixin ProviderContainerMixin {
   ProviderContainerManager? _manager;
 
-  static ProviderContainerManager of(BuildContext? context) {
-    return ProviderContainerManager.of(context) ??
-        ProviderContainerManager.global;
+  static ProviderContainerManager of(Object? obj) {
+    if (obj is! BuildContext) {
+      return .global;
+    }
+    return ProviderContainerManager.of(obj) ?? ProviderContainerManager.global;
   }
 
   void invalidateAll();
@@ -209,6 +211,10 @@ mixin ContextManager {
   Ref attach(Object owner, Object debugInfo) {
     if (!_InstanceSlotMixin._weakable(owner)) {
       return .weakRef();
+    }
+
+    if (owner is Ref) {
+      return owner;
     }
 
     final key = AttachKey(identityHashCode(owner));

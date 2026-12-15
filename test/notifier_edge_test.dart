@@ -1,11 +1,28 @@
 import 'package:flutter_nop/flutter_nop.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// The reading rule, pinned: `.value` inside a scope records the edge,
-/// `hold(ref)` names the reader itself, and a derived node is only as alive as
+/// The reading rule, pinned: only an element build records a `.value` edge,
+/// `mount(ref)` names the reader itself, and a derived node is only as alive as
 /// the refs it was read through.
 void main() {
-  test('工厂里 .value 自动建边，作用域外仍可显式 hold', () {
+  test('工厂里 mount(ref) 建边，裸 .value 不建边', () {
+    final trigger = ValueNotifierRef(0);
+    var created = 0;
+    final creator = InstanceCreator<int>((ref) {
+      created++;
+      return trigger.watch(ref);
+    });
+
+    final ref = Ref.weakRef();
+    expect(creator.watch(ref), 0);
+    expect(created, 1);
+
+    trigger.value = 1;
+    expect(created, 2, reason: '`mount(ref)` inside a factory subscribes');
+    expect(creator.watch(Ref.weakRef()), 1);
+  });
+
+  test('工厂里裸 .value 不建边', () {
     final trigger = ValueNotifierRef(0);
     var created = 0;
     final creator = InstanceCreator<int>((ref) {
@@ -13,29 +30,28 @@ void main() {
       return trigger.value;
     });
 
-    final ref = Ref.weakRef();
-    expect(creator.hold(ref), 0);
+    expect(creator.watch(Ref.weakRef()), 0);
     expect(created, 1);
 
     trigger.value = 1;
-    expect(created, 2, reason: '`.value` inside a factory should subscribe');
-    expect(creator.hold(Ref.weakRef()), 1);
+    expect(created, 1, reason: 'a bare `.value` in a factory declares nothing');
+    expect(creator.watch(Ref.weakRef()), 0);
   });
 
-  test('hold(ref) 建边，依赖变更重建', () {
+  test('mount(ref) 建边，依赖变更重建', () {
     final trigger = ValueNotifierRef(0);
     var created = 0;
     final creator = InstanceCreator<int>((ref) {
       created++;
-      return trigger.hold(ref);
+      return trigger.watch(ref);
     });
 
     final ref = Ref.weakRef();
-    expect(creator.hold(ref), 0);
+    expect(creator.watch(ref), 0);
 
     trigger.value = 1;
     expect(created, 2);
-    expect(creator.hold(Ref.weakRef()), 1);
+    expect(creator.watch(Ref.weakRef()), 1);
   });
 
   test('.al 对同一个源只给一个节点', () {
@@ -47,7 +63,7 @@ void main() {
   test('NotifierRef 首读同步计算，上游变化后重算', () {
     final a = ValueNotifierRef(1);
     final b = ValueNotifierRef(2);
-    final sum = ((Ref ref) => a.hold(ref) + b.hold(ref)).val;
+    final sum = ((Ref ref) => a.watch(ref) + b.watch(ref)).val;
 
     // The first read must not hand a null to the non-nullable getter.
     expect(sum.value, 3);
@@ -59,7 +75,7 @@ void main() {
     final ref = Ref.weakRef();
     var published = 0;
     ref.addListener(() => published++);
-    expect(sum.hold(ref), 12);
+    expect(sum.watch(ref), 12);
 
     b.value = 5;
     expect(sum.value, 15);
@@ -70,7 +86,7 @@ void main() {
 
   test('NotifierRefAsync 用 microtask 计算，valueAsync 给出结果', () async {
     final source = ValueNotifierRef(2);
-    final doubled = ((Ref ref) async => source.hold(ref) * 2).val;
+    final doubled = ((Ref ref) async => source.watch(ref) * 2).val;
 
     expect(await doubled.valueAsync, 4);
     source.value = 3;

@@ -1,11 +1,15 @@
 part of 'notifier_scope.dart';
 
-/// Runs a creator factory inside the creation zone and the read scope.
+/// Runs a creator factory inside the creation zone.
 ///
 /// Shared by both slot kinds: the [CreationFrame] stack is what turns a
-/// provider that asks for itself into [CircularDependencyError], and the pushed
-/// reader is what makes `.value` inside a factory record the same edge
-/// `hold(ref)` would.
+/// provider that asks for itself into [CircularDependencyError].
+///
+/// No read scope is pushed here. A factory is not a read: it creates objects
+/// and runs their constructors, so anything read inside it — including reads
+/// made by the objects being built — must not be recorded against the provider
+/// on its behalf. The factory receives a ref and declares its edges with
+/// `watch(ref)`.
 T _runCreatorFactory<T, P>(
   CreatorMixin<T, P> creator,
   RefListenableMixin owner,
@@ -21,7 +25,6 @@ T _runCreatorFactory<T, P>(
   }
 
   stack.add(current);
-  _readers.add(ref);
   try {
     return runZoned(
       () => creator._factory(ref),
@@ -33,7 +36,6 @@ T _runCreatorFactory<T, P>(
     }
     rethrow;
   } finally {
-    _readers.removeLast();
     if (identical(stack.last, current)) stack.removeLast();
   }
 }

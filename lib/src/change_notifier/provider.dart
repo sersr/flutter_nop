@@ -361,7 +361,7 @@ mixin _InstanceSlotMixin<T, P> on _Slot<T, P> {
   bool get isClosed => _closed;
 
   /// The value, building one when the slot is empty, and subscribing whatever
-  /// scope is reading right now the way `hold(ref)` would.
+  /// scope is reading right now the way `watch(ref)` would.
   @override
   T get value {
     _autoHold();
@@ -396,7 +396,7 @@ mixin _InstanceSlotMixin<T, P> on _Slot<T, P> {
       return creator._slotFor(group, params, key).get(ref);
     }
 
-    mount(ref);
+    _attachRef(ref);
     _autoHold();
     return instance;
   }

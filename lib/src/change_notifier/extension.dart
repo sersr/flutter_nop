@@ -61,7 +61,7 @@ extension NsListExt<E> on ValueListenableRefMixin<List<E>> {
   }
 }
 
-/// `.aMap` on a notifier that already holds a map.
+/// `.aMap` on a notifier that holds a map.
 extension MapExt<K, V> on Map<K, V> {
   AMap<K, V> get aMap {
     return .val(this);
@@ -120,8 +120,8 @@ extension NsDerivedAsyncExt<T> on Future<T> Function(Ref ref) {
   }
 }
 
-extension WatchExt on BuildContext {
-  T watch<T>(ValueListenableRef<T> ref) {
-    return ref.hold(ProviderContainerMixin.of(this).attach(this, T));
-  }
-}
+// extension WatchExt on BuildContext {
+//   T watch<T>(ValueListenableRef<T> ref) {
+//     return ref.hold(ProviderContainerMixin.of(this).attach(this, T));
+//   }
+// }

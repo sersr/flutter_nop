@@ -93,12 +93,16 @@ abstract class Ref with ChangeNotifier {
 
 /// Refs that are reading right now, innermost last.
 ///
-/// A scope is pushed for the duration of one synchronous callback — an element
-/// build, a node recompute, or a provider factory — and popped when it returns.
-/// `.value` inside that window subscribes to the scope, the way `hold(ref)`
-/// would. Everything is a stack of plain objects on purpose: no zone, so an
-/// exception or an early return cannot leave a reader behind as long as the
-/// pusher pops in `finally`.
+/// A scope is pushed for the duration of one element build and popped when it
+/// returns. `.value` inside that window subscribes the element, the way
+/// `watch(ref)` would. It is deliberately the only scope: a factory or a node
+/// builder creates objects and runs their constructors, so a read there would
+/// belong to whatever object happens to be constructed, not to the provider;
+/// those places declare their edges explicitly with `watch(ref)`.
+///
+/// Everything is a stack of plain objects on purpose: no zone, so an exception
+/// or an early return cannot leave a reader behind as long as the pusher pops
+/// in `finally`.
 final _readers = <Ref>[];
 
 /// The scope a `.value` read should subscribe to, `null` for a plain read.
@@ -124,7 +128,11 @@ mixin RefListenableMixin {
 
   bool refIsValid(Ref ref);
 
-  void mount(Ref ref) {
+  /// Records the edge only. The public entry point is `watch(obj)`, which is
+  /// this plus a read of whatever type it is mixed into; the auto-hold path
+  /// must not read, or every `.value` would compute twice — once here and once
+  /// in its own getter.
+  void _attachRef(Ref ref) {
     if (isClosed) return;
     if (refIsValid(ref)) {
       ref.dependOn(this);
@@ -135,19 +143,25 @@ mixin RefListenableMixin {
   ///
   /// Per node, on by default. Set it to `false` on one node and that node's
   /// `.value` only reads — every edge has to be declared explicitly with
-  /// `hold(ref)` / `watch(context)`. `read()` / `TempRef` already behave this
+  /// `watch(ref)` / `watch(context)`. `read()` / `TempRef` already behave this
   /// way regardless of the switch.
   bool autoHoldEnabled = true;
 
-  /// Subscribes the scope reading right now, so a plain `.value` inside a
-  /// build, a factory or a node recompute behaves like `hold(ref)`.
+  /// Subscribes the element that is building right now, so a plain `.value` in
+  /// a widget build behaves like `watch(ref)`.
   ///
-  /// Outside any scope ([_currentReader] is null) it does nothing: a top-level
-  /// read stays inert. Skipped entirely while [autoHoldEnabledGlobal] or
-  /// [autoHoldEnabled] is `false`.
+  /// An element build is the only place a read scope is pushed. A provider
+  /// factory and a node builder create objects and run their constructors, so
+  /// a read there would be recorded against the provider that happens to be
+  /// building rather than the object being constructed; both of them receive a
+  /// ref and declare their edges with `watch(ref)` instead.
+  ///
+  /// Outside an element build ([_currentReader] is null) it does nothing: a
+  /// top-level read stays inert. Skipped entirely while [autoHoldEnabledGlobal]
+  /// or [autoHoldEnabled] is `false`.
   void _autoHold() {
     if (!autoHoldEnabledGlobal || !autoHoldEnabled) return;
-    if (_currentReader case final ref?) mount(ref);
+    if (_currentReader case final ref?) _attachRef(ref);
   }
 
   /// Refs that own a lifetime: kept alive here, and they keep the object alive.
@@ -397,6 +411,8 @@ final class AttachRef extends StrongRef {
         return target.mounted;
       case State state:
         return state.mounted;
+      case Ref target:
+        return !target._disposed;
       case ChangeNotifier target:
         return target.hasListeners;
       case _:
@@ -426,6 +442,8 @@ final class AttachRef extends StrongRef {
           // ignore: invalid_use_of_protected_member
           state.setState(() {});
         }
+      case Ref target when !target._disposed:
+        target.invalidate();
       case ChangeNotifier target when target.hasListeners:
         target.notifyListeners();
     }

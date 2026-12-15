@@ -36,7 +36,7 @@ void main() {
   InstanceCreator<Object> newDerived() {
     return InstanceCreator<Object>((ref) {
       // The edge that makes the recreate cascade reach this provider.
-      trigger.hold(ref);
+      trigger.watch(ref);
       return equalByValue ? V(value) : cached;
     });
   }
@@ -55,19 +55,19 @@ void main() {
     var notified = 0;
     ref.addListener(() => notified++);
 
-    final first = creator.hold(ref);
+    final first = creator.watch(ref);
 
     trigger.value = 1;
     expect(notified, 0);
 
     // A read still hands out the object that was on the slot the whole time.
-    expect(identical(creator.hold(Ref.weakRef()), first), isTrue);
+    expect(identical(creator.watch(Ref.weakRef()), first), isTrue);
 
     // The rebuilt object differs for real: the new one has to be announced.
     cached = Object();
     trigger.value = 2;
     expect(notified, 1);
-    expect(identical(creator.hold(Ref.weakRef()), cached), isTrue);
+    expect(identical(creator.watch(Ref.weakRef()), cached), isTrue);
   });
 
   test('重建后对象相等（==）时，也不通知依赖', () {
@@ -78,7 +78,7 @@ void main() {
     var notified = 0;
     ref.addListener(() => notified++);
 
-    creator.hold(ref);
+    creator.watch(ref);
     trigger.value = 1;
     expect(notified, 0);
 
@@ -95,7 +95,7 @@ void main() {
 
   test('ProviderBase 也重建：依赖变更换实例，旧的走 onDispose', () {
     final creator = InstanceCreator<Tracked>((ref) {
-      trigger.hold(ref);
+      trigger.watch(ref);
       return Tracked();
     });
     trackedDisposed = 0;
@@ -103,13 +103,13 @@ void main() {
     var notified = 0;
     ref.addListener(() => notified++);
 
-    final first = creator.hold(ref);
+    final first = creator.watch(ref);
 
     trigger.value = 1;
     expect(trackedDisposed, 1);
     expect(notified, 1);
 
-    final second = creator.hold(ref);
+    final second = creator.watch(ref);
     expect(identical(second, first), isFalse);
     expect(first.mounted, isFalse);
     expect(first.isClosed, isTrue);
@@ -118,12 +118,12 @@ void main() {
 
   test('没有读者时依赖变更立刻释放，下次读重建', () {
     final creator = InstanceCreator<Tracked>((ref) {
-      trigger.hold(ref);
+      trigger.watch(ref);
       return Tracked();
     });
     trackedDisposed = 0;
     final ref = Ref.weakRef();
-    final first = creator.hold(ref);
+    final first = creator.watch(ref);
     expect(first.mounted, isTrue);
 
     // The last reader leaves: the slot only enters the grace window.
@@ -142,14 +142,14 @@ void main() {
 
   test('provider 之间通过工厂 ref 建立依赖', () {
     final leafTrigger = ValueNotifierRef(0);
-    final leaf = InstanceCreator<int>((ref) => leafTrigger.hold(ref));
-    final derived = InstanceCreator<int>((ref) => leaf.hold(ref) * 10);
+    final leaf = InstanceCreator<int>((ref) => leafTrigger.watch(ref));
+    final derived = InstanceCreator<int>((ref) => leaf.watch(ref) * 10);
 
     final ref = Ref.weakRef();
-    expect(derived.hold(ref), 0);
+    expect(derived.watch(ref), 0);
 
     leafTrigger.value = 2;
-    expect(derived.hold(Ref.weakRef()), 20);
+    expect(derived.watch(Ref.weakRef()), 20);
   });
 
   test('弱引用读者也会收到重建通知', () {
@@ -158,7 +158,7 @@ void main() {
     final ref = Ref.weakRef();
     var notified = 0;
     ref.addListener(() => notified++);
-    creator.hold(ref);
+    creator.watch(ref);
 
     // Same object: the comparison swallows the rebuild, weak readers stay quiet.
     trigger.value = 1;

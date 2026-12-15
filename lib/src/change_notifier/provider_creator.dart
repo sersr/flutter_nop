@@ -9,15 +9,33 @@ class CreatorMixin<T, P> {
   CreatorMixin(this._factory);
 
   final T Function(ProviderRefParams<P> ref) _factory;
-  late final _caches = <(Object? group, Object? params), _Slot<T, P>>{}.aMap
-    ..autoHoldEnabled = false
-    ..hold(_ref);
-  late final _ref = Ref.providerRef(onChanged: _onChanged, owner: this);
+
+  /// Cached instances, keyed by `(group, key ?? params)`.
+  ///
+  /// A plain map on purpose. The cache is the creator's own bookkeeping, and a
+  /// notifier here would make every lookup a read that subscribes whoever
+  /// happens to be building — a slot is warmed from inside a build, through
+  /// `watch(context)`. Only [InstanceManager] needs to hear about the change,
+  /// so [_put] and [_remove] report it directly.
+  final _caches = <(Object? group, Object? params), _Slot<T, P>>{};
+
+  /// Keeps [InstanceManager]'s set in step with "has at least one slot".
   void _onChanged() {
     if (_caches.isEmpty) {
       InstanceManager._removeCreator(this);
     } else {
       InstanceManager._addCreator(this);
+    }
+  }
+
+  void _put((Object? group, Object? params) key, _Slot<T, P> slot) {
+    _caches[key] = slot;
+    _onChanged();
+  }
+
+  void _remove((Object? group, Object? params) key) {
+    if (_caches.remove(key) != null) {
+      _onChanged();
     }
   }
 
@@ -36,7 +54,7 @@ class CreatorMixin<T, P> {
     // Only remove itself, so a delayed dispose can't delete a newer instance
     // created later under the same group.
     if (identical(_caches[key], single)) {
-      _caches.remove(key);
+      _remove(key);
     }
   }
 
@@ -66,7 +84,7 @@ class CreatorMixin<T, P> {
     final _Slot<T, P> instance = _isNodeProduct<T>()
         ? _NodeInstance<T, P>(this, group, params, key)
         : _ProviderInstance<T, P>._(this, group, params, key);
-    _caches[gKey] = instance;
+    _put(gKey, instance);
     try {
       instance.build();
     } catch (e) {
@@ -76,7 +94,7 @@ class CreatorMixin<T, P> {
       // Drop the half-built instance on failure so the next access retries instead of
       // hitting it forever; the identical check keeps a newer instance from being removed.
       if (identical(_caches[gKey], instance)) {
-        _caches.remove(gKey);
+        _remove(gKey);
       }
       rethrow;
     }
@@ -93,7 +111,7 @@ class CreatorMixin<T, P> {
 /// final counter = InstanceCreator<Counter>((ref) => Counter());
 ///
 /// counter.watch(context); // read in a build; the element rebuilds on change
-/// counter.hold(ref);      // read, and tie its lifetime to ref
+/// counter.watch(ref);     // read through ref; its lifetime ties the instance
 /// counter.value();        // peek at what is built, null before that
 /// counter.read();         // read without an edge, never rebuilt by a change
 /// counter.refresh();      // rebuild the live instance once
@@ -121,7 +139,7 @@ class CreatorMixin<T, P> {
 /// Worth knowing:
 ///
 /// - the cache key is `(group, key ?? params)`, and `key` wins when it is given;
-/// - the slot owns the product: `hold` and `watch` only hand it out, a caller
+/// - the slot owns the product: `watch` only hands it out, a caller
 ///   never disposes what came back;
 /// - a failed creation is not cached, so the next access retries;
 /// - holding a node inside the factory (`(ref) => node..hold(ref)`) only feeds
@@ -143,26 +161,17 @@ final class InstanceCreator<T> extends CreatorMixin<T, void> {
   InstanceCreator.withoutRef(T Function() create) : super((_) => create());
 
   /// {@template nop_creator_watch}
-  /// Reads through the element's strong ref: [ProviderContainerManager] owns
-  /// that ref, so the instance stays alive for as long as the element exists,
-  /// and a change to it rebuilds the element.
+  /// Reads through one ref. A [BuildContext] attaches the element's strong ref:
+  /// [ProviderContainerManager] owns it, so the instance stays alive as long as
+  /// the element exists and a change rebuilds the element. A [Ref] is used as
+  /// is — the caller owns it (`selfRef`, a factory ref), and its lifetime is
+  /// what pins the instance.
   /// {@endtemplate}
-  T watch(BuildContext context, {Object? group, Object? key}) {
-    final ref = ProviderContainerMixin.of(context).attach(context, T);
-    return _slotFor(group, null, key).get(ref);
-  }
-
-  /// {@template nop_creator_hold}
-  /// Creates the instance on first use, reuses the cached one after that, and
-  /// registers [ref] as one of its readers.
-  ///
-  /// The ref decides how long the instance lives: a ref without an owner
-  /// ([WeakRef], a handle) only keeps the slot from closing while it is alive,
-  /// while a ref with an owner ([StrongRef], [ProviderRef], [AttachRef]) pins
-  /// the instance until that ref is disposed. The slot owns the object either
-  /// way — a caller never disposes what it got here.
-  /// {@endtemplate}
-  T hold(Ref ref, {Object? group, Object? key}) {
+  T watch(Object obj, {Object? group, Object? key}) {
+    if (obj is Ref) {
+      return _slotFor(group, null, key).get(obj);
+    }
+    final ref = ProviderContainerMixin.of(obj).attach(obj, T);
     return _slotFor(group, null, key).get(ref);
   }
 
@@ -207,7 +216,7 @@ final class InstanceCreator<T> extends CreatorMixin<T, void> {
 /// );
 ///
 /// user.watch(context, 'abc'); // read in a build; the element rebuilds on change
-/// user.hold(ref, 'abc');      // read, and tie its lifetime to ref
+/// user.watch(ref, 'abc');     // read through ref; its lifetime ties the instance
 /// user.value('abc');          // peek at what is built, null before that
 /// user.read('abc');           // read without an edge, never rebuilt by a change
 /// user.refresh('abc');        // rebuild the live instance once
@@ -229,13 +238,11 @@ final class InstanceCreatorParams<T, P extends Object>
     : super((ref) => create(ref.params));
 
   /// {@macro nop_creator_watch}
-  T watch(BuildContext context, P params, {Object? group, Object? key}) {
-    final ref = ProviderContainerMixin.of(context).attach(context, T);
-    return _slotFor(group, params, key).get(ref);
-  }
-
-  /// {@macro nop_creator_hold}
-  T hold(Ref ref, P params, {Object? group, Object? key}) {
+  T watch(Object obj, P params, {Object? group, Object? key}) {
+    if (obj is Ref) {
+      return _slotFor(group, params, key).get(obj);
+    }
+    final ref = ProviderContainerMixin.of(obj).attach(obj, T);
     return _slotFor(group, params, key).get(ref);
   }
 

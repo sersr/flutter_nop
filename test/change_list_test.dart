@@ -21,7 +21,7 @@ void main() {
       onChanged: () => notifications++,
       owner: list,
     );
-    list.hold(ref);
+    list.watch(ref);
 
     list.add(4);
     list.insert(0, 0);
@@ -49,7 +49,7 @@ void main() {
       onChanged: () => notifications++,
       owner: list,
     );
-    list.hold(ref);
+    list.watch(ref);
 
     expect(list.value.remove(1), isFalse);
     list.clear();

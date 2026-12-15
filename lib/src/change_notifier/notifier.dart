@@ -161,20 +161,6 @@ mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
 
   var _scheduled = false;
 
-  /// Runs the builder with this node's own ref as the current reader, so a
-  /// `.value` inside it records the same edge `hold(ref)` would.
-  ///
-  /// Only the synchronous part of the builder is covered: reads after an
-  /// `await` happen outside the scope and do not subscribe.
-  dynamic _runScoped() {
-    _readers.add(childRef);
-    try {
-      return run();
-    } finally {
-      _readers.removeLast();
-    }
-  }
-
   void _recompute() async {
     _scheduled = false;
     if (!_isDirty) return;
@@ -188,7 +174,7 @@ mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
     _isError = false;
     _isDirty = false;
     try {
-      final valueOrAsync = _runScoped();
+      final valueOrAsync = run();
       assert(valueOrAsync is Future<T> || valueOrAsync is T, T);
 
       T? value;
@@ -227,7 +213,7 @@ mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
     _retryTimer?.cancel();
     _retryTimer = null;
     try {
-      final value = _runScoped() as T;
+      final value = run() as T;
       if (gen == _generation) {
         _value = value;
         _error = null;
@@ -262,15 +248,15 @@ mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
     return _value;
   }
 
-  T? hold(Ref ref) {
-    mount(ref);
+  /// Reads the value and records an edge to one ref.
+  ///
+  /// [ProviderContainerMixin.attach] resolves the reader: a [BuildContext]
+  /// gives the element's strong ref, a [Ref] is taken as is. Reading never goes
+  /// through [value], so the auto-hold path stays out of it and a node watched
+  /// from inside its own recompute does not subscribe the scope twice.
+  T? watch(Object obj) {
+    _attachRef(ProviderContainerMixin.of(obj).attach(obj, T));
     return _peek;
-  }
-
-  /// Reads through the element's strong ref: the [ProviderContainerManager]
-  /// owns it, so this node stays pinned for as long as that element exists.
-  T? watch(BuildContext context) {
-    return hold(ProviderContainerMixin.of(context).attach(context, T));
   }
 
   T? _value;
@@ -315,7 +301,7 @@ class NotifierRefAsync<T>
     _isDirty = false;
     final gen = _nextGeneration();
 
-    final call = _runScoped() as Future<T>;
+    final Future<T> call = run();
     return _pending = call
       ..then<void>(
         (v) {
@@ -376,14 +362,11 @@ class NotifierRef<T>
     return _peek as T;
   }
 
+  /// `value` is typed `T`, so this read is too: a ref that asks a synchronous
+  /// node for its value gets it computed, never a `null` cast.
   @override
-  T watch(BuildContext context) {
-    return hold(ProviderContainerMixin.of(context).attach(context, T));
-  }
-
-  @override
-  T hold(Ref ref) {
-    mount(ref);
+  T watch(Object obj) {
+    _attachRef(ProviderContainerMixin.of(obj).attach(obj, T));
     return _readNow();
   }
 

@@ -73,8 +73,8 @@ void main() {
       final box = newBox();
       final ref = Ref.weakRef();
 
-      final a = box.hold(ref);
-      final b = box.hold(ref);
+      final a = box.watch(ref);
+      final b = box.watch(ref);
       expect(identical(a, b), isTrue);
       expect(created, hasLength(1));
 
@@ -86,12 +86,12 @@ void main() {
     fakeAsync((async) {
       final box = newBox();
       final ref = Ref.weakRef();
-      final a = box.hold(ref);
+      final a = box.watch(ref);
 
       async.elapse(const Duration(seconds: 6)); // 只剩弱引用 → 降级
       expect(disposed, isEmpty);
 
-      final b = box.hold(ref);
+      final b = box.watch(ref);
       expect(identical(a, b), isTrue);
       expect(created, hasLength(1));
 
@@ -103,11 +103,11 @@ void main() {
     fakeAsync((async) {
       final box = newBox();
       final weak = Ref.weakRef();
-      final a = box.hold(weak);
+      final a = box.watch(weak);
       async.elapse(const Duration(seconds: 6)); // 降级
 
       final other = Ref.weakRef();
-      final b = box.hold(other);
+      final b = box.watch(other);
       expect(identical(a, b), isTrue);
       expect(created, hasLength(1));
 
@@ -130,7 +130,7 @@ void main() {
     fakeAsync((async) {
       final box = newBox();
       final reader = Ref.weakRef();
-      final a = box.hold(reader);
+      final a = box.watch(reader);
 
       final b = box.read();
       expect(identical(a, b), isTrue);
@@ -148,13 +148,13 @@ void main() {
     fakeAsync((async) {
       final box = newBox();
       final ref = Ref.weakRef();
-      final a = box.hold(ref);
+      final a = box.watch(ref);
 
       ref.dispose();
       async.elapse(const Duration(seconds: 6));
       expect(disposed, [a]);
 
-      final b = box.hold(ref);
+      final b = box.watch(ref);
       expect(identical(a, b), isFalse);
       expect(created, hasLength(2));
     });

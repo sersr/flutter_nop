@@ -19,29 +19,31 @@ Widget counter(BuildContext context) {
 }
 ```
 
-A provider reads nodes while it is built and is rebuilt when they change. Its
-constructor runs inside the factory's read scope, so a `.value` read there
-records the same edge `hold(ref)` would:
+A provider declares what it is rebuilt by in its factory, through
+`watch(ref)` (another provider) or `watch(ref)` (a notifier).
+A factory creates objects and runs their constructors, so a bare `.value` read
+there is a plain read: it records nothing on the provider's behalf.
 
 ```dart
 final class Counter extends ProviderBase {
-  Counter() {
-    value = count.value;                   // recreate edge: count -> Counter
-  }
-  late final int value;
-  static final provider = InstanceCreator((ref) => Counter());
+  Counter(this.value);
+  final int value;
+  static final provider = InstanceCreator(
+    (ref) => Counter(count.watch(ref)),     // recreate edge: count -> Counter
+  );
 }
 
 Widget counterText(BuildContext context) {
   return (context, ref) {
-    final counter = Counter.provider.hold(ref).value;
+    final counter = Counter.provider.watch(ref).value;
     return Text('${counter.value}');
   }.ns;
 }
 ```
 
 `Counter.provider.watch(context)` is the shorter form when the widget has no ref
-of its own.
+of its own. Inside a `ProviderBase` instance every edge is explicit too — use
+`selfRef` (`count.watch(selfRef)`), or `provider.read()` when no edge is wanted.
 
 ## route generator
 

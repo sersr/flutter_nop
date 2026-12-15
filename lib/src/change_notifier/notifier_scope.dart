@@ -24,7 +24,7 @@ part 'value_notifier.dart';
 ///
 /// * nodes — [ValueListenableRef] / [AList] / [AMap] / [NotifierRef] wrap a
 ///   value and hold the refs that read them. `.value` subscribes whoever is
-///   reading right now, and `hold(ref)` / `watch(context)` name the reader when
+///   reading right now, and `watch(obj)` name the reader when
 ///   the code runs outside a scope;
 /// * scopes — [NotifyScope] (`.ns`) owns an element and a [ProviderRef] that is
 ///   pushed for the duration of the build, so a plain `.value` inside it

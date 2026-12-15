@@ -54,22 +54,13 @@ class ValueListenableRef<T>
   }
 
   @override
+  T readValue() => parent.value;
+
+  @override
   set value(T v) {
     if (parent case ValueNotifier<T> n) {
       n.value = v;
     }
-  }
-
-  // @override
-  // T watch(BuildContext context) {
-  //   childRef.attach(context, T);
-  //   return parent.value;
-  // }
-
-  @override
-  T hold(Ref ref) {
-    mount(ref);
-    return parent.value;
   }
 
   @override
@@ -92,20 +83,32 @@ class ValueNotifierRefDelegate<T> extends ValueListenableRef<T> {
 }
 
 mixin ValueListenableRefMixin<T> on RefListenableMixin, NotifierRefMixin {
-  T get value;
+  T get value {
+    _autoHold();
+    return readValue();
+  }
+
   set value(T v) {}
 
-  /// Reads the value and records an edge to [ref], ignoring the scope that is
-  /// reading right now.
-  T hold(Ref ref);
+  /// The value, read without subscribing anything.
+  ///
+  /// `value` is not usable for this: its getter runs [_autoHold], so calling it
+  /// inside a scope would register that scope as a reader too. [watch] must
+  /// record exactly the ref it was given and nothing else.
+  T readValue();
 
   /// Publish a new value: watched elements first, then the dependents.
   void notify() => notifyListeners();
 
-  /// Reads through the element's strong ref: the [ProviderContainerManager]
-  /// owns it, so the source stays pinned for as long as that element exists.
-  T watch(BuildContext context) {
-    return hold(ProviderContainerMixin.of(context).attach(context, T));
+  /// Reads the value and records an edge to one ref, ignoring the scope that is
+  /// reading right now.
+  ///
+  /// The reader is whatever [ProviderContainerMixin.attach] resolves [obj] to: a
+  /// [BuildContext] gives the element's own ref, and a [Ref] is taken as is, so
+  /// a caller that already owns a ref (`selfRef`, a factory ref) passes it here.
+  T watch(Object obj) {
+    _attachRef(ProviderContainerMixin.of(obj).attach(obj, T));
+    return readValue();
   }
 }
 
@@ -125,17 +128,14 @@ class ValueNotifierRef<T extends Object?>
   }
 
   @override
+  T readValue() => _value;
+
+  @override
   set value(T v) {
     if (_value == v) return;
 
     _value = v;
     notifyListeners();
-  }
-
-  @override
-  T hold(Ref ref) {
-    mount(ref);
-    return _value;
   }
 }
 

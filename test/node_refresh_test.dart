@@ -8,7 +8,7 @@ void main() {
     var published = 0;
     ref.addListener(() => published++);
 
-    expect(v.hold(ref), 1);
+    expect(v.watch(ref), 1);
     v.refresh();
     expect(published, 1, reason: 'refresh 只重播，不改值');
     expect(v.value, 1);
@@ -19,13 +19,13 @@ void main() {
     var runs = 0;
     final node = ((Ref ref) {
       runs++;
-      return a.hold(ref) + 1;
+      return a.watch(ref) + 1;
     }).val;
 
     final ref = Ref.weakRef();
     var published = 0;
     ref.addListener(() => published++);
-    expect(node.hold(ref), 2);
+    expect(node.watch(ref), 2);
 
     await pumpEventQueue();
     runs = 0;

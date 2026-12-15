@@ -2,9 +2,11 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_nop/flutter_nop.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// `.value` subscribes to the scope that is reading it: an element build, a
-/// node recompute, or a provider factory. `read` never does. Nothing here uses
-/// a zone, so a plain read outside a scope stays a plain read.
+/// `.value` subscribes to the element that is building: an element build is
+/// the only read scope. A node recompute and a provider factory create objects,
+/// so they declare their edges with `mount(ref)` instead. `read` never
+/// subscribes. Nothing here uses a zone, so a plain read outside a build stays a
+/// plain read.
 void main() {
   testWidgets('`.value` 在 .ns 里自动 watch，read 不订阅', (tester) async {
     final node = 0.val;
@@ -124,14 +126,14 @@ void main() {
     expect(find.text('3'), findsOneWidget, reason: 'both switches on: subscribes');
   });
 
-  testWidgets('派生节点的 builder 里 .value 自动 hold', (tester) async {
+  testWidgets('派生节点的 builder 不会隐式建边，必须显式声明', (tester) async {
     final a = 1.val;
     final b = 2.val;
     var computes = 0;
 
     final sum = ((Ref ref) {
       computes++;
-      return a.value + b.value;
+      return a.watch(ref) + b.watch(ref);
     }).val;
 
     await tester.pumpWidget(
@@ -149,18 +151,48 @@ void main() {
     expect(
       computes,
       greaterThan(initial),
-      reason: 'reading `.value` inside the builder should have held `a`',
+      reason: '`mount(ref)` inside the builder should have held `a`',
     );
     expect(find.text('12'), findsOneWidget);
   });
 
-  testWidgets('provider 工厂里 .value 自动 hold', (tester) async {
+  testWidgets('派生节点的 builder 里裸 .value 不登记边', (tester) async {
+    final a = 1.val;
+    var computes = 0;
+
+    final echoed = ((Ref ref) {
+      computes++;
+      return a.value; // 没有 mount:这条边不该存在
+    }).val;
+
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: ((BuildContext context) => Text('${echoed.value}')).ns,
+      ),
+    );
+    expect(find.text('1'), findsOneWidget);
+    final initial = computes;
+
+    a.value = 7;
+    await tester.pump();
+    await tester.pump();
+    expect(
+      computes,
+      initial,
+      reason: 'a bare `.value` inside a builder must not subscribe the node',
+    );
+
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('provider 工厂必须用 mount 声明依赖', (tester) async {
     final source = 0.val;
     var created = 0;
 
     final creator = InstanceCreator<int>((ref) {
       created++;
-      return source.value;
+      return source.watch(ref);
     });
 
     await tester.pumpWidget(
@@ -174,8 +206,38 @@ void main() {
 
     source.value = 5;
     await tester.pump();
-    expect(created, 2, reason: 'factory read should rebuild the provider');
+    expect(created, 2, reason: 'the held edge should rebuild the provider');
     expect(find.text('5'), findsOneWidget);
+
+    // Let the weak-holder grace window expire so no timer outlives the test.
+    await tester.pump(const Duration(seconds: 6));
+  });
+
+  testWidgets('provider 工厂里裸 .value 不会建边', (tester) async {
+    final source = 0.val;
+    var created = 0;
+
+    final creator = InstanceCreator<int>((ref) {
+      created++;
+      return source.value; // 没有 mount:provider 不依赖 source
+    });
+
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: ((BuildContext context) => Text('${creator.watch(context)}')).ns,
+      ),
+    );
+    expect(find.text('0'), findsOneWidget);
+    expect(created, 1);
+
+    source.value = 5;
+    await tester.pump();
+    expect(
+      created,
+      1,
+      reason: 'a bare `.value` in a factory must not subscribe the provider',
+    );
 
     // Let the weak-holder grace window expire so no timer outlives the test.
     await tester.pump(const Duration(seconds: 6));
@@ -183,11 +245,11 @@ void main() {
 
   testWidgets('provider 槽位的 .value 在元素里自动订阅', (tester) async {
     final source = 0.val;
-    final creator = InstanceCreator<int>((ref) => source.value);
+    final creator = InstanceCreator<int>((ref) => source.watch(ref));
     // Warm the slot through a strong ref so `.value` has an instance to hand
     // back; the read itself must not subscribe the element.
     final keeper = Ref.strongRef(owner: creator);
-    expect(creator.hold(keeper), 0);
+    expect(creator.watch(keeper), 0);
 
     var builds = 0;
 

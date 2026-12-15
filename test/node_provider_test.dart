@@ -7,10 +7,10 @@ void main() {
     var created = 0;
     final creator = InstanceCreatorParams<ValueNotifierRef<int>, int>((ref) {
       created++;
-      return ValueNotifierRef(ref.params)..hold(ref);
+      return ValueNotifierRef(ref.params)..watch(ref);
     });
 
-    final node = creator.hold(Ref.weakRef(), 1);
+    final node = creator.watch(Ref.weakRef(), 1);
     expect(created, 1);
     expect(node.value, 1);
 
@@ -21,25 +21,25 @@ void main() {
     expect(created, 1);
     expect(node.value, 5);
     expect(identical(creator.read(1), node), isTrue);
-    expect(identical(creator.hold(Ref.weakRef(), 1), node), isTrue);
+    expect(identical(creator.watch(Ref.weakRef(), 1), node), isTrue);
   });
 
   test('node 产物的 refresh 不会重建', () {
     var created = 0;
     final creator = InstanceCreator<ValueNotifierRef<int>>((ref) {
       created++;
-      return ValueNotifierRef(0)..hold(ref);
+      return ValueNotifierRef(0)..watch(ref);
     });
 
-    final node = creator.hold(Ref.weakRef());
+    final node = creator.watch(Ref.weakRef());
     creator.refresh();
     expect(created, 1);
     expect(identical(creator.read(), node), isTrue);
   });
 
-  test('工厂里误 hold 自身 ref 不会留下自依赖', () {
+  test('工厂里误 mount 自身 ref 不会留下自依赖', () {
     final creator = InstanceCreator<ValueNotifierRef<int>>(
-      (ref) => ValueNotifierRef(0)..hold(ref),
+      (ref) => ValueNotifierRef(0)..watch(ref),
     );
     final node = creator.read();
     expect(node.hasDependents, isFalse);
@@ -49,14 +49,14 @@ void main() {
     var created = 0;
     final creator = InstanceCreator<ValueNotifierRef<int>>((ref) {
       created++;
-      return ValueNotifierRef(0)..hold(ref);
+      return ValueNotifierRef(0)..watch(ref);
     });
 
     var builds = 0;
     await tester.pumpWidget(
       Ns((context, ref) {
         builds++;
-        final v = creator.hold(ref);
+        final v = creator.watch(ref);
         return Text('${v.value}', textDirection: TextDirection.ltr);
       }),
     );
@@ -83,13 +83,13 @@ void main() {
     });
 
     final ref = Ref.weakRef();
-    final node = creator.hold(ref);
+    final node = creator.watch(ref);
     expect(created, 1);
 
     await tester.pump(const Duration(seconds: 10));
 
     expect(created, 1);
-    expect(identical(creator.hold(ref), node), isTrue);
+    expect(identical(creator.watch(ref), node), isTrue);
   });
 
   testWidgets('最后一个 ref 离开后过 grace 释放，再读会重建', (tester) async {
@@ -100,14 +100,14 @@ void main() {
     });
 
     final ref = Ref.providerRef(onChanged: () {}, owner: creator);
-    final node = creator.hold(ref);
+    final node = creator.watch(ref);
     expect(created, 1);
 
     ref.dispose();
     await tester.pump(const Duration(seconds: 6));
 
     final nextRef = Ref.providerRef(onChanged: () {}, owner: creator);
-    final next = creator.hold(nextRef);
+    final next = creator.watch(nextRef);
     expect(created, 2);
     expect(identical(next, node), isFalse);
 

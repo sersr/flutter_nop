@@ -14,7 +14,7 @@ typedef ProviderCallback = Widget Function(
 /// ```
 ///
 /// The [ProviderCallback] shape gets a [ProviderRef] instead, which is what a
-/// provider read in the builder is held through: `creator.hold(ref).value`.
+/// provider read in the builder is held through: `creator.watch(ref)`.
 class NotifyScope extends Widget {
   const new(ProviderCallback this.builder, {super.key, this.debugLabel});
   const new context(WidgetBuilder this.builder, {super.key, this.debugLabel});
