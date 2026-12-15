@@ -37,7 +37,7 @@ void main() {
     await tester.pump(const Duration(seconds: 6));
   });
 
-  testWidgets('ProviderHandle.watch 也刷新元素', (tester) async {
+  testWidgets('watch(ref) 也刷新元素', (tester) async {
     final notifier = StrongValueNotifier(0);
     var created = 0;
     final creator = InstanceCreator<Box>((ref) {

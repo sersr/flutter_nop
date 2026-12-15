@@ -18,20 +18,19 @@ Everything described here lives in `lib/src/change_notifier/`.
 | --- | --- | --- |
 | `ValueNotifierRef` / `ValueListenableRef` / `AList` / `AMap` | `value_notifier.dart`, `notifier_list.dart`, `notifier_map.dart` | observable state |
 | `NotifierRef` / `NotifierRefAsync` | `notifier.dart` | derived (computed) state |
-| `NotifyScope` (`.ns`) | `notify_scope.dart` | the element that owns a `ProviderRef` and rebuilds |
+| `NotifyScope` (`.ns`) | `notify_scope.dart` | the element that owns a `Ref` and rebuilds |
 | `RefListenableMixin` / `RefNodeMixin` | `ref.dart`, `ref_node.dart` | dependents, cascade, the node's own `childRef` |
 | `ProviderMixin` + `_InstanceSlotMixin` + `_ProviderInstance` | `provider.dart` | instance lifetime on the provider side |
 | `CreatorMixin` / `InstanceCreator` / `InstanceCreatorParams` | `provider_creator.dart` | cache + factory + read API + cycle detection |
 | `InstanceManager` | `provider_creator.dart` | registry of live creators, global refresh |
 | `ProviderMixin` / `ProviderBase` | `provider.dart`, `provider_base.dart` | read API of one instance, and the base class objects get |
 | `CreationFrame` / `CircularDependencyError` / `ProviderNotReadyError` | `provider_error.dart` | creation cycle detection and errors |
-| `Ref` / `WeakRef` / `ProviderRef` / `AttachRef` / `TempRef` | `ref.dart` | the reader handle |
-| `ProviderContainerManager` | `provider_container.dart` | invalidate fan-out per subtree / globally |
+| `Ref` / `RefParams` | `ref.dart` | the reader handle |
 
 Contents: [1 reading](#1-reading) · [2 notifiers](#2-notifiers) ·
 [3 derived](#3-derived-state) · [4 providers](#4-providers) ·
 [5 lifecycle](#5-lifecycle) · [6 refresh and invalidate](#6-refresh-and-invalidate) ·
-[7 containers](#7-containers-and-routes) · [8 gotchas](#8-gotchas)
+[7 routes](#7-routes) · [8 gotchas](#8-gotchas)
 
 ## 1. Reading
 
@@ -47,8 +46,8 @@ the read happens outside a build:
 
 `watch(obj)` is the explicit form everywhere: on a notifier (`ValueNotifierRef`,
 `AList`, `AMap`) and on a derived node it returns the current value, on a
-provider the instance. The reader is whatever `attach` resolves `obj` to — a
-`BuildContext` gives the element's own ref, a `Ref` is used as is — so one call
+provider the instance. The **owner** is whatever `mount` resolves `obj` to — a
+`BuildContext` gives the element itself, a `Ref` gives its owner — so one call
 covers a widget (`watch(context)`), a factory (`watch(ref)`) and a `ProviderBase`
 (`watch(selfRef)`). It records exactly that ref, never the scope that happens to
 be reading.
@@ -69,7 +68,7 @@ Text('${count.watch(context)}');           // read + this element rebuilds
 | `WidgetBuilder` | `NsContextExt` | `Ns.context` |
 | `ProviderCallback` | `NsBuilderExt` | `Ns` |
 
-All three are the same read scope: the element pushes its own `ProviderRef`
+All three are the same read scope: the element pushes its own `Ref`
 while the builder runs, so `.value` inside subscribes that element. Only the
 signature differs — the `ProviderCallback` shape also receives the ref.
 
@@ -185,7 +184,7 @@ the instance is constructed without it, so the instance cannot reach that ref.
 Inside the instance a controller reads through its own `ref`, which lives
 exactly as long as the object and never rebuilds it. Dependencies that should
 rebuild the provider belong in the factory; a controller that only needs to
-*react* owns a `Ref.providerRef(onChanged: ...)`.
+*react* owns a `Ref(onChanged: ...)`.
 
 The constructor body is **not** a read scope: a factory creates objects and runs
 their constructors, so a bare `.value` there is a plain read and records nothing
@@ -231,9 +230,9 @@ When `T` is a live node (a `RefListenableMixin`: `NotifierRef`, `NotifierRefAsyn
 is a per-key holder with the same lifecycle as a value slot — see §5. The one
 difference is that it never rebuilds a node that is still on it: a node owns its
 change graph and recomputes itself, so replacing it would only change its
-identity. Holding, demoting and closing are shared, so a strong ref pins the
-node, one grace window (5s) after the last strong ref it moves to the weak slot,
-and one grace after nobody reads through it the slot closes.
+identity. Holding and closing are shared with value slots: while one owner is
+mounted the node stays, and when the last one goes the slot closes at the end of
+that turn (§5).
 
 ```dart
 final storage = InstanceCreatorParams<ValueNotifierRef<int>, String>(
@@ -260,7 +259,7 @@ What that means in practice:
   drops it either way;
 - `ProviderBase` is **not** a node (`StrongProviderBase` is the one that adds
   `StrongNotifierMixin`): it keeps the rebuild lifecycle, `onInit`/`onDispose`,
-  and the grace timers.
+  and the close path.
 
 ### Reading a provider
 
@@ -276,10 +275,10 @@ Every one of them builds the instance on first use and returns it directly.
 `value()` is the exception: it only peeks at an instance that is already ready
 and never creates one.
 
-`watch(context)` reads through the element's `AttachRef`: a **strong** ref the
-[`ProviderContainerManager`] owns and disposes with the element, so the provider
-lives as long as the element does, and a change to it marks the element for a
-rebuild.
+`watch(context)` mounts the **element itself** as the owner: the provider holds
+it weakly, a change marks it for a rebuild, and the edge goes away with the
+element. Nothing else keeps the provider alive, so it closes at the end of the
+turn in which that element unmounted.
 
 ### Cache keys
 
@@ -316,98 +315,92 @@ that is the async-factory case.
 
 A provider instance is created on first access and lives in the creator's cache.
 
-- **Weak readers**: a ref without an owner (`WeakRef`, a handle) is stored as a
-  `WeakReference` in `_weakRefs`, so it never pins a provider;
-  `_weakRefFinalizer` drops the entry once that ref is collected.
-- **Strong readers**: a ref with an owner (`ProviderRef`, `AttachRef`,
-  `StrongRef`) is held in `_strongRefs` and pins the object until it is disposed;
-  `_strongRefFinalizer` drops the entry when the owner is collected without
-  disposing it. A provider with a strong ref is neither demoted nor closed.
-- **`Ref.tempRef()`**: registers nothing. It still counts as a read — see the
-  timers below.
+- **One kind of reader: the owner.** `RefListenableMixin._weakRefs` is a single
+  map, `AttachKey → WeakReference<Object>`. The key is `identityHashCode(owner)`
+  (the same `AttachKey` the old manager used), so one owner reading a provider
+  through two different refs is one edge; the value never pins the owner, and a
+  `Finalizer` drops the entry when the owner is collected without disposing it.
+- **Registration is `mount(Object)`.** `attachReader` resolves a `Ref` to its
+  owner (`ref.owner?.target ?? ref`) and mounts that; anything else — an element,
+  a state, a node — is mounted as it is. A provider never stores a callback: how
+  to tell the owner is decided by the owner's type (§6).
+- **No identity, no edge.** `String`, `num`, `bool` and records cannot be
+  weakly held, so mounting one only counts as a read (`onTempRead()`).
+- **`Ref.temp()` / `read()`** register nothing; they are one-shot reads.
 
-`RefListenableMixin` owns both sets, keyed by `Ref._cacheKey`.
-`_InstanceSlotMixin` owns the holder, which is always in exactly one state:
-
-| state | invariant | entered by |
-| --- | --- | --- |
-| `_Hold.none` | no object, slot still open | `_build`, `_onWeakCollected`, `_promote` or `_becomeWeak` of a value the weak slot cannot take |
-| `_Hold.strong` | `_strongSlot` holds it, kept alive | `_init` (value slot) / `_adopt` (node slot), `_promote` |
-| `_Hold.weak` | `_weakSlot` holds it; only `_weakFinalizer` sees it die | `_becomeWeak` |
-
-Every change of the dependent set funnels through `_syncSlot`:
+There is one state on the holder — an object is on the slot, or it is not — and
+every change of the dependent set funnels through `_syncSlot`:
 
 | dependents | what happens |
 | --- | --- |
-| at least one strong ref | both countdowns are cancelled, and a demoted object is promoted back from `_weakSlot` |
-| only weak readers | `_weakTimer` (`grace`, 5s) → `_becomeWeak()`: move the object from `_strongSlot` into `_weakSlot` and attach `_weakFinalizer` |
-| none | `_closeTimer` (`grace`, 5s) → `_dispose()`: drop the cache entry, retiring a `ProviderBase` on a value slot and only dropping a node |
+| at least one | any pending close is cancelled |
+| none | the slot closes at the end of the current turn (`_scheduleClose`) |
 
-Both countdowns restart from zero on every ref that comes in, a `tempRef` read
-included (`onTempRead`): a grace window only expires `grace` after the
-last read. Once demoted to `_Hold.weak`, a read hands back the object from the
-weak slot while it is still reachable; if it was collected, the next read
-rebuilds it.
+The close is deliberately **not** synchronous: `NotifyScopeElementMixin`
+detaches every edge before each rebuild and takes them back inside the same
+build, so a momentary zero is normal. It is also not a timer: a five second
+window after the last reader left would keep a `Timer` alive and fail any widget
+test that tears the tree down. Only one-shot reads arm a timer — `onTempRead()`
+restarts the `grace` (5s) countdown, so `read()` hands back the same object for
+`grace` after the last read.
 
 A dependency change compares before it cascades. `markNeedsRecreate()` drops the
 object on the spot when no reader is registered at all (there is nobody to tell
 and the cache entry is stale, so the next read builds a fresh one); otherwise it
 rebuilds once and compares the result with the object that was on the slot: when
 the factory hands back the same object (`identical`) or an equal one (`==`), no
-dependent is notified. Every reader is notified — a weak reader cannot pin the
-provider, a strong one keeps it alive, and both still have to rebuild on the new
-object.
+dependent is notified. Every mounted owner is told, and since all of them are
+weak they all have to rebuild on the new object.
 A `ProviderBase` rebuilds like any other object. If the factory hands back the
 same instance the shortcut still applies; a new instance replaces the old one,
 and the old one is closed on the spot: `close()`, `onDispose`, then its own `ref`
 drops the edges it read through. So its readers always end up on the object that
 is currently in the slot.
 
-- GC only empties the weak slot. `_onWeakCollected(gen)` clears `_weakSlot` and
-  closes the slot only when nothing depends on it any more; whether a provider
-  closes is timer-driven, never GC-driven, which is also what makes the
-  lifecycle testable without waiting for a collection.
-- Each attach builds its own `Finalizer`, closing over the generation
-  `_generation` (bumped by every `_build`), so a callback from an older object
-  returns without touching the current one. `_build` detaches before it
-  replaces the object, for the same reason.
+- GC only edits the dependent set. When an owner is collected its edge is gone
+  already, the finalizer just removes the dead entry; whether a provider closes
+  is driven by `mount` / `unmount` and the one-shot timers, never by a
+  collection — which is also what makes the lifecycle testable without waiting
+  for a GC.
+- One `Finalizer` per provider, `detach`-ed with the same weak handle that sits
+  in the map, so `_drop` / `unmount` release the attachment instead of leaving a
+  dead entry behind. `_clearDependents()` detaches every handle when the slot
+  closes.
 - Reads never create through the lifecycle helpers: `_peek` returns the
   reachable object or `null`, so the dispose path cannot run a factory for an
   object nobody asked for. `_build` refuses to run on a closed slot, and a read
   that lands on a closed slot delegates back to the creator.
 - `ProviderBase` hooks: `onInit`, `onRefresh`,
-  `onStartTimer` / `onStopTimer` (a grace window opened / closed), `onDispose`.
+  `onStartTimer` / `onStopTimer` (a one-shot grace window opened / closed),
+  `onDispose`.
 - Hooks only run while the object is reachable, so `onDispose` always runs on a
-  live object. Nothing keeps a copy of the object alive, so the finalizer is
-  free to fire.
+  live object.
 - `ProviderBase.mounted` reports whether the object still belongs to a live
   instance.
 
 ### Who owns a ref
 
-`Ref` itself is abstract; build one with `Ref.weakRef()`, `Ref.providerRef(...)`
-or `Ref.tempRef()`. Every ref is weak as a dependent: it never keeps a provider
-alive.
+`Ref` is the handle itself, so there is one type and one question — who holds it.
 
-| ref | created by | who closes it |
+| build it as | the edge lives | who closes it |
 | --- | --- | --- |
-| `WeakRef` | `Ref.weakRef()` | nobody, the entry goes away with the ref |
-| `ProviderRef` | `.ns` provider builder, `ProviderBase.selfRef` | its owner, see below |
-| `AttachRef` | `creator.watch(context)` | the element / its finalizer |
+| `Ref()` | as long as you keep the ref | you (`dispose()`), or GC |
+| `Ref(onChanged: f)` | same, and a change also runs `f` | same |
+| `Ref.temp()` | not at all — one-shot read | nobody |
+| `RefParams(params: p)` | as long as the factory's ref lives | the node that owns it |
 
-`ProviderRef` has a lifetime, but only for **invalidate registration** and for
-telling its owner to rebuild; it does not pin a provider:
+Two consequences worth knowing:
 
-- `.ns` provider builder → the element calls `clearListeners()` before every
-  rebuild and `dispose()` on unmount, so a builder that stops reading a provider
-  drops its edge;
-- `ProviderContainer` → its `State.dispose`;
-- `ProviderBase.ref` → the instance's `_dispose`; it carries no `onChanged`, so
-  it never rebuilds the instance.
+- the same ref read twice is **one** edge, keyed by `AttachKey(ref)`. Disposing
+  it drops every edge it holds; read again to get them back;
+- a change reaches the ref, and the ref decides what that means: `invalidate()`
+  notifies its listeners and runs `onChanged`. A ref with neither — a bare
+  `Ref()` mounted as a reader — keeps the object alive and rebuilds nothing.
 
-A `Ref` you construct yourself is yours to `dispose()`: that drops its dependency
-edges and tells the provider one reader is gone. Owners call exactly the same
-`dispose()` — there is no separate close path, and a second call is a no-op.
+A ref you construct is yours to `dispose()`: it drops its edges and tells the
+providers one reader is gone. Internal refs do the same through
+`_detachProviders` → `unmount` — there is no separate close path, and a second
+call is a no-op.
 
 ## 6. Refresh and invalidate
 
@@ -417,17 +410,28 @@ Two different things, and only one of them is about providers:
 SettingController.provider.refresh();         // rebuild that one provider
 InstanceManager.refresh();                    // rebuild every live instance
 node.refresh();                               // publish the node again
-ref.invalidate();                             // rebuild the element this ref owns
-ProviderContainerManager.global.invalidateAll(); // every element in the scope
+ref.invalidate();                             // tell the ref's own listeners
 ```
 
-`ref.invalidate()` is the same thing every ref does when an upstream changes:
-notify its listeners, rebuild the element it is attached to, and — for a
-`ProviderRef` — call its `onChanged`. It never reaches the providers this ref
-read; a read is only an edge the provider uses to push changes back.
+`ref.invalidate()` notifies the ref's own listeners and calls its optional
+`onChanged`; it never reaches the providers this ref read — a read is only an
+edge the provider uses to push changes back.
 
-`invalidateAll()` is the bulk form: a `ProviderContainer` subtree re-reads its
-whole screen without touching any provider object.
+A provider tells its owners by **type**, in `RefListenableMixin._invalidate` —
+the job the deleted manager used to do through a ticket ref:
+
+| owner | what happens |
+| --- | --- |
+| `RefNodeMixin` (a node's `childRef`) | `handleInvalidated()` |
+| `Element` / `State` (mounted) | `markNeedsBuild()` |
+| `Rebuildable` (mounted) | `markNeedsBuild()` |
+| `Ref` | `invalidate()` → listeners + `onChanged` |
+| `ProviderBase` | ignored — an instance's own `selfRef` is a read edge only, the factory owns the rebuild |
+| `ChangeNotifier` with listeners | `notifyListeners()` |
+| anything else | ignored |
+
+The dispatch never throws: an exception is logged, so one broken owner cannot
+stop the rest of the loop.
 
 `node.refresh()` is the node-side counterpart: a plain notifier republishes the
 value it already has, a computed node recomputes first — it clears the dirty
@@ -446,23 +450,19 @@ an instance rebuilds them once. A creator joins the registry when its cache
 becomes non-empty and leaves when the last slot is dropped, so an idle creator
 is not walked.
 
-## 7. Containers and routes
+## 7. Routes
 
-`ProviderContainer` creates a `ProviderContainerManager` for its subtree and
-registers it to the global one; `ProviderContainerManager.of(context)` finds it.
-A ref picks its manager in `ProviderRef.resolveManager`: container scope →
-global. `ProviderContainerMixin.of` is the one place that resolution happens,
-so `creator.watch(context)` and a `ProviderRef` always land on the same manager.
+There is no container layer any more. `ProviderContainer`, its manager and the
+`AttachRef` ticket are gone: a read mounts the owner — for a widget, the element
+itself — so a screen's providers live exactly as long as the elements that read
+them, and "rebuild the whole screen" is not a provider operation to begin with.
+A subtree that has to be re-read wholesale re-keys its elements or rebuilds from
+its own state; nothing in this layer fans out per route.
 
-Registration itself is `ProviderContainerMixin.attachManager` / `detachManager`
-on either side: a `ProviderRef` or a nested manager hands itself to a manager
-(`_addContainer`), and leaves again on `dispose()`, which `ProviderRef` and
-`ProviderContainerManager` override as `detachManager(); super.dispose();`.
-
-A route gets its own manager from its page: `MaterialIgnorePage.wrap` puts the
-route's child inside a `ProviderContainer` labelled with `entry.path`, so a whole
-screen rebuilds through `invalidateAll()` without touching providers.
-`RouteQueueEntryScope` carries the entry and the `ModalRoute` down that subtree.
+What is left of the route side is not about providers: `MaterialIgnorePage.wrap`
+puts the route's child inside a `RouteQueueEntryScope`, so the subtree can find
+the entry and its `ModalRoute` without walking up, and an optional restoration
+scope carries the bucket down.
 
 ## 8. Gotchas
 
@@ -480,8 +480,7 @@ screen rebuilds through `invalidateAll()` without touching providers.
   publish is deliberate: calling a mutator is also how an owner forces a
   refresh from the outside.
 - A `Ref` you build yourself is still yours to `dispose()`; the ones created by
-  `.ns`, `RouteNode` and `ProviderContainer` are closed by their owners (see
-  §5). A provider no longer holds a ref, so it cannot lend one to another
+  `.ns` and `RouteNode` are closed by their owners (see §5). A provider no longer holds a ref, so it cannot lend one to another
   provider; use a notifier as the shared source.
 - A derived `NotifierRef` has no owner: call `dispose()` when the object that
   declared it goes away, or its edges and retry timer outlive it.
@@ -490,7 +489,14 @@ screen rebuilds through `invalidateAll()` without touching providers.
   failed creation; it never throws `LateInitializationError`.
 - `getError` / `value` look the instance up by `(group, key ?? params)`; pass the
   same `key` you read with.
-- `watch(context)` attaches a weak `AttachRef`: the provider is not pinned, but
-  the element does rebuild when the provider changes.
+- `watch(context)` mounts the element as a weak owner: the provider is not
+  pinned, the element does rebuild when the provider changes, and the provider
+  closes at the end of the turn in which that element unmounts.
+- Nothing keeps a provider alive on your behalf. While an element is mounted the
+  slot stays, so a screen that reads a provider in a widget vanishes with it —
+  hold it from a longer-lived owner when the state has to outlive the widget.
+- `watch(context)` / `watch(ref)` are the only way to be told. A bare `Object()`
+  or an unlistened `ChangeNotifier` as owner keeps the edge without ever
+  reacting (§5).
 - A `dispose()`d `Ref` is closed for good: it cannot be reattached to a provider
   or reused as a reader.

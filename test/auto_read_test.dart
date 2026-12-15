@@ -59,7 +59,7 @@ void main() {
     await tester.pumpWidget(
       Directionality(
         textDirection: TextDirection.ltr,
-        child: ((BuildContext context, ProviderRef ref) {
+        child: ((BuildContext context, Ref ref) {
           builds++;
           return Text('${node.value}');
         }).ns,
@@ -123,7 +123,11 @@ void main() {
 
     node.value = 3;
     await tester.pump();
-    expect(find.text('3'), findsOneWidget, reason: 'both switches on: subscribes');
+    expect(
+      find.text('3'),
+      findsOneWidget,
+      reason: 'both switches on: subscribes',
+    );
   });
 
   testWidgets('派生节点的 builder 不会隐式建边，必须显式声明', (tester) async {
@@ -248,7 +252,7 @@ void main() {
     final creator = InstanceCreator<int>((ref) => source.watch(ref));
     // Warm the slot through a strong ref so `.value` has an instance to hand
     // back; the read itself must not subscribe the element.
-    final keeper = Ref.strongRef(owner: creator);
+    final keeper = Ref();
     expect(creator.watch(keeper), 0);
 
     var builds = 0;

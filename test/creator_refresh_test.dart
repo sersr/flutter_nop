@@ -15,7 +15,7 @@ void main() {
       return RefreshProbe();
     });
     var notified = 0;
-    final r = Ref.providerRef(onChanged: () => notified++, owner: creator);
+    final r = Ref(onChanged: () => notified++);
 
     final first = creator.watch(r);
     expect(created, 1);
@@ -38,7 +38,7 @@ void main() {
       return ValueNotifierRef(0)..watch(ref);
     });
 
-    final node = creator.watch(Ref.weakRef());
+    final node = creator.watch(Ref());
     creator.refresh();
 
     expect(created, 1);
@@ -57,7 +57,7 @@ void main() {
       return RefreshProbe();
     });
 
-    live.watch(Ref.weakRef());
+    live.watch(Ref());
     expect(InstanceManager.creators.contains(live), isTrue);
     expect(InstanceManager.creators.contains(idle), isFalse);
 

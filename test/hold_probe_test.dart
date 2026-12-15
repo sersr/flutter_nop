@@ -6,8 +6,7 @@ void main() {
   testWidgets('mount(ref) 不该订阅当前 build 作用域', (tester) async {
     final src = 0.val;
     var changed = 0;
-    final owner = Object();
-    final ref = Ref.providerRef(owner: owner, onChanged: () => changed++);
+    final ref = Ref(onChanged: () => changed++);
     var builds = 0;
 
     await tester.pumpWidget(
@@ -35,8 +34,7 @@ void main() {
   testWidgets('mount(ref) 在派生节点里是否多挂一条边', (tester) async {
     final src = 0.val;
     var changed = 0;
-    final owner = Object();
-    final ref = Ref.providerRef(owner: owner, onChanged: () => changed++);
+    final ref = Ref(onChanged: () => changed++);
     var computes = 0;
 
     final node = ((Ref r) {

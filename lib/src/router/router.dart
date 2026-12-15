@@ -8,7 +8,6 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nop/nop.dart';
 
-import '../../flutter_nop.dart';
 import 'web/history_state.dart';
 
 part 'delegate.dart';

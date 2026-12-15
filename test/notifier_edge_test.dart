@@ -4,6 +4,10 @@ import 'package:flutter_test/flutter_test.dart';
 /// The reading rule, pinned: only an element build records a `.value` edge,
 /// `mount(ref)` names the reader itself, and a derived node is only as alive as
 /// the refs it was read through.
+/// 一个活到整个文件的读者：边挂在 ref 上，ref 没人持有边就没了。
+final _reader = Ref();
+Ref reader() => _reader;
+
 void main() {
   test('工厂里 mount(ref) 建边，裸 .value 不建边', () {
     final trigger = ValueNotifierRef(0);
@@ -13,13 +17,13 @@ void main() {
       return trigger.watch(ref);
     });
 
-    final ref = Ref.weakRef();
+    final ref = reader();
     expect(creator.watch(ref), 0);
     expect(created, 1);
 
     trigger.value = 1;
     expect(created, 2, reason: '`mount(ref)` inside a factory subscribes');
-    expect(creator.watch(Ref.weakRef()), 1);
+    expect(creator.watch(reader()), 1);
   });
 
   test('工厂里裸 .value 不建边', () {
@@ -30,12 +34,12 @@ void main() {
       return trigger.value;
     });
 
-    expect(creator.watch(Ref.weakRef()), 0);
+    expect(creator.watch(reader()), 0);
     expect(created, 1);
 
     trigger.value = 1;
     expect(created, 1, reason: 'a bare `.value` in a factory declares nothing');
-    expect(creator.watch(Ref.weakRef()), 0);
+    expect(creator.watch(reader()), 0);
   });
 
   test('mount(ref) 建边，依赖变更重建', () {
@@ -46,12 +50,12 @@ void main() {
       return trigger.watch(ref);
     });
 
-    final ref = Ref.weakRef();
+    final ref = reader();
     expect(creator.watch(ref), 0);
 
     trigger.value = 1;
     expect(created, 2);
-    expect(creator.watch(Ref.weakRef()), 1);
+    expect(creator.watch(reader()), 1);
   });
 
   test('.al 对同一个源只给一个节点', () {
@@ -72,9 +76,8 @@ void main() {
     expect(sum.value, 12);
 
     // Read through a ref: the node now holds an edge and republishes.
-    final ref = Ref.weakRef();
     var published = 0;
-    ref.addListener(() => published++);
+    final ref = Ref(onChanged: () => published++);
     expect(sum.watch(ref), 12);
 
     b.value = 5;

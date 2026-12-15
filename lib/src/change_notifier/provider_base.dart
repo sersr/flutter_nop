@@ -27,20 +27,16 @@ abstract class StrongProviderBase with ProviderBase, StrongNotifierMixin {
 mixin class ProviderBase {
   /// This instance's own ref: it lives exactly as long as the object does.
   ///
-  /// It has an owner, so what it reads is a strong edge: `provider.hold(selfRef)`
-  /// pins that provider for as long as this instance lives. The edges go away
-  /// when the slot retires the object — `dispose()` on this ref drops all of
-  /// them at once — or, failing that, through the provider-side finalizer that
-  /// follows this instance.
+  /// The ref lives as long as this instance does, so what it reads is held for
+  /// that long: `provider.watch(selfRef)` keeps that provider alive. The edges
+  /// go away when the slot retires the object — `dispose()` on this ref drops
+  /// all of them at once — or, failing that, through the provider-side finalizer
+  /// that follows this ref.
   ///
   /// Its `onChanged` is a no-op: an upstream change never rebuilds this provider.
   /// Declare the dependencies that should rebuild it in the factory instead, and
-  /// own a `Ref.providerRef(onChanged: ...)` when the instance only needs to
-  /// react.
-  late final ProviderRef selfRef = ProviderRef._inner(
-    onChanged: _neverDirty,
-    owner: this,
-  );
+  /// own a `Ref(onChanged: ...)` when the instance only needs to react.
+  late final Ref selfRef = Ref(onChanged: _neverDirty);
 
   void _neverDirty() {}
 

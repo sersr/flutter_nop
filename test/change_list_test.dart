@@ -17,10 +17,7 @@ void main() {
     final notifier = ValueNotifierRef([1, 2, 3]);
     final list = NotifierList<int>(notifier);
     var notifications = 0;
-    final Ref ref = .providerRef(
-      onChanged: () => notifications++,
-      owner: list,
-    );
+    final Ref ref = Ref(onChanged: () => notifications++);
     list.watch(ref);
 
     list.add(4);
@@ -45,10 +42,7 @@ void main() {
     final notifier = ValueNotifierRef(<int>[]);
     final list = AList(notifier);
     var notifications = 0;
-    final Ref ref = .providerRef(
-      onChanged: () => notifications++,
-      owner: list,
-    );
+    final Ref ref = Ref(onChanged: () => notifications++);
     list.watch(ref);
 
     expect(list.value.remove(1), isFalse);

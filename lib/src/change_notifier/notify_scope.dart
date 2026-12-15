@@ -1,9 +1,6 @@
 part of 'notifier_scope.dart';
 
-typedef ProviderCallback = Widget Function(
-  BuildContext context,
-  ProviderRef ref,
-);
+typedef ProviderCallback = Widget Function(BuildContext context, Ref ref);
 
 /// Widget that rebuilds when a node read in its builder changes.
 ///
@@ -13,7 +10,7 @@ typedef ProviderCallback = Widget Function(
 /// Widget counter() => () => Text('${count.watch(context)}').ns;
 /// ```
 ///
-/// The [ProviderCallback] shape gets a [ProviderRef] instead, which is what a
+/// The [ProviderCallback] shape gets a [Ref] instead, which is what a
 /// provider read in the builder is held through: `creator.watch(ref)`.
 class NotifyScope extends Widget {
   const new(ProviderCallback this.builder, {super.key, this.debugLabel});
@@ -30,8 +27,7 @@ class NotifyScope extends Widget {
   Element createElement() => NotifyScopeElement(this);
 }
 
-class NotifyScopeElement extends ComponentElement
-    with NotifyScopeElementMixin {
+class NotifyScopeElement extends ComponentElement with NotifyScopeElementMixin {
   new(NotifyScope super.widget);
 
   @override
@@ -45,7 +41,7 @@ class NotifyScopeElement extends ComponentElement
     // The builder reads nodes: while it runs, this element is the reader every
     // `.value` subscribes to. Pushed and popped synchronously, so an exception
     // in the builder cannot leave the scope behind.
-    final ref = providerRef;
+    final ref = ownRef;
     _readers.add(ref);
     try {
       switch (builder) {
@@ -59,7 +55,7 @@ class NotifyScopeElement extends ComponentElement
       throw StateError(
         'NotifyScope: unsupported builder ${builder.runtimeType}. '
         'Expected Widget Function(), Widget Function(BuildContext) '
-        'or Widget Function(BuildContext, ProviderRef).',
+        'or Widget Function(BuildContext, Ref).',
       );
     } finally {
       _readers.removeLast();
@@ -74,23 +70,20 @@ class NotifyScopeElement extends ComponentElement
 }
 
 mixin NotifyScopeElementMixin on Element {
-  late final ProviderRef providerRef = ._inner(
-    onChanged: markNeedsBuild,
-    owner: this,
-  );
+  late final Ref ownRef = Ref(onChanged: markNeedsBuild);
 
   /// A rebuild re-records every edge it wants, so the previous ones go first.
   /// Without this a builder that stopped reading a provider would keep its ref
   /// registered on it for the whole life of the element.
   @override
   void performRebuild() {
-    providerRef._detachProviders();
+    ownRef._detachProviders();
     super.performRebuild();
   }
 
   @override
   void unmount() {
-    providerRef.dispose();
+    ownRef.dispose();
     super.unmount();
   }
 }

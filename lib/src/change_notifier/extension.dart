@@ -82,7 +82,7 @@ extension NsMapExt<K, V> on ValueListenableRefMixin<Map<K, V>> {
   }
 }
 
-/// `.ns` on a builder that also receives the [ProviderRef].
+/// `.ns` on a builder that also receives the [Ref].
 extension NsBuilderExt on ProviderCallback {
   Ns get ns {
     return .new(this);
@@ -122,6 +122,6 @@ extension NsDerivedAsyncExt<T> on Future<T> Function(Ref ref) {
 
 // extension WatchExt on BuildContext {
 //   T watch<T>(ValueListenableRef<T> ref) {
-//     return ref.hold(ProviderContainerMixin.of(this).attach(this, T));
+//     return ref.hold(this, T);
 //   }
 // }

@@ -66,12 +66,10 @@ void main() {
     });
   });
 
-  // 旧实现在弱持有下每次读都会 _strongSlot is! T 成立，从而新建一个对象再
-  // 把旧的弱引用返回给调用方。
-  test('弱读复用同一对象，不会每次重建', () {
+  test('同一读者两次读复用同一对象，不会每次重建', () {
     fakeAsync((async) {
       final box = newBox();
-      final ref = Ref.weakRef();
+      final ref = Ref();
 
       final a = box.watch(ref);
       final b = box.watch(ref);
@@ -82,13 +80,13 @@ void main() {
     });
   });
 
-  test('宽限期后降级为弱持有，再读取回同一对象', () {
+  test('有读者时跨宽限期不释放，再读取回同一对象', () {
     fakeAsync((async) {
       final box = newBox();
-      final ref = Ref.weakRef();
+      final ref = Ref();
       final a = box.watch(ref);
 
-      async.elapse(const Duration(seconds: 6)); // 只剩弱引用 → 降级
+      async.elapse(const Duration(seconds: 6));
       expect(disposed, isEmpty);
 
       final b = box.watch(ref);
@@ -99,37 +97,37 @@ void main() {
     });
   });
 
-  test('新的弱读者接手弱持有的对象，读者未释放就不关闭', () {
+  test('多个读者：最后一个释放前不关闭', () {
     fakeAsync((async) {
       final box = newBox();
-      final weak = Ref.weakRef();
-      final a = box.watch(weak);
-      async.elapse(const Duration(seconds: 6)); // 降级
+      final first = Ref();
+      final a = box.watch(first);
+      async.elapse(const Duration(seconds: 6));
 
-      final other = Ref.weakRef();
-      final b = box.watch(other);
+      final second = Ref();
+      final b = box.watch(second);
       expect(identical(a, b), isTrue);
       expect(created, hasLength(1));
 
       async.elapse(const Duration(seconds: 30));
       expect(disposed, isEmpty);
 
-      // 还有弱读者: 只降级，不关闭
-      other.dispose();
+      // 还有一个读者：保持不动
+      second.dispose();
       async.elapse(const Duration(seconds: 6));
       expect(disposed, isEmpty);
 
       // 谁都不读了: 一个 grace 之后关闭
-      weak.dispose();
+      first.dispose();
       async.elapse(const Duration(seconds: 6));
       expect(disposed, [a]);
     });
   });
 
-  test('有弱读者时 read 不改动任何状态', () {
+  test('有读者时 read 不改动任何状态', () {
     fakeAsync((async) {
       final box = newBox();
-      final reader = Ref.weakRef();
+      final reader = Ref();
       final a = box.watch(reader);
 
       final b = box.read();
@@ -147,7 +145,7 @@ void main() {
   test('关闭后旧的 handle 仍可读: 读回到 creator 重建', () {
     fakeAsync((async) {
       final box = newBox();
-      final ref = Ref.weakRef();
+      final ref = Ref();
       final a = box.watch(ref);
 
       ref.dispose();

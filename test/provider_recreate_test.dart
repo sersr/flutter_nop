@@ -28,6 +28,10 @@ final class V {
   int get hashCode => v.hashCode;
 }
 
+/// 一个活到整个文件的读者：边挂在 ref 上，ref 没人持有边就没了。
+final _reader = Ref();
+Ref anon() => _reader;
+
 void main() {
   late Object cached;
   late bool equalByValue;
@@ -51,9 +55,8 @@ void main() {
   test('重建后拿到同一个对象，不通知依赖', () {
     final creator = newDerived();
 
-    final ref = Ref.weakRef();
     var notified = 0;
-    ref.addListener(() => notified++);
+    final ref = Ref(onChanged: () => notified++);
 
     final first = creator.watch(ref);
 
@@ -61,22 +64,21 @@ void main() {
     expect(notified, 0);
 
     // A read still hands out the object that was on the slot the whole time.
-    expect(identical(creator.watch(Ref.weakRef()), first), isTrue);
+    expect(identical(creator.watch(anon()), first), isTrue);
 
     // The rebuilt object differs for real: the new one has to be announced.
     cached = Object();
     trigger.value = 2;
     expect(notified, 1);
-    expect(identical(creator.watch(Ref.weakRef()), cached), isTrue);
+    expect(identical(creator.watch(anon()), cached), isTrue);
   });
 
   test('重建后对象相等（==）时，也不通知依赖', () {
     equalByValue = true;
     final creator = newDerived();
 
-    final ref = Ref.weakRef();
     var notified = 0;
-    ref.addListener(() => notified++);
+    final ref = Ref(onChanged: () => notified++);
 
     creator.watch(ref);
     trigger.value = 1;
@@ -99,9 +101,8 @@ void main() {
       return Tracked();
     });
     trackedDisposed = 0;
-    final ref = Ref.weakRef();
     var notified = 0;
-    ref.addListener(() => notified++);
+    final ref = Ref(onChanged: () => notified++);
 
     final first = creator.watch(ref);
 
@@ -122,7 +123,7 @@ void main() {
       return Tracked();
     });
     trackedDisposed = 0;
-    final ref = Ref.weakRef();
+    final ref = Ref();
     final first = creator.watch(ref);
     expect(first.mounted, isTrue);
 
@@ -145,26 +146,25 @@ void main() {
     final leaf = InstanceCreator<int>((ref) => leafTrigger.watch(ref));
     final derived = InstanceCreator<int>((ref) => leaf.watch(ref) * 10);
 
-    final ref = Ref.weakRef();
+    final ref = anon();
     expect(derived.watch(ref), 0);
 
     leafTrigger.value = 2;
-    expect(derived.watch(Ref.weakRef()), 20);
+    expect(derived.watch(anon()), 20);
   });
 
-  test('弱引用读者也会收到重建通知', () {
+  test('带回调的读者会收到重建通知', () {
     final creator = newDerived();
 
-    final ref = Ref.weakRef();
     var notified = 0;
-    ref.addListener(() => notified++);
+    final ref = Ref(onChanged: () => notified++);
     creator.watch(ref);
 
-    // Same object: the comparison swallows the rebuild, weak readers stay quiet.
+    // Same object: the comparison swallows the rebuild, the reader stays quiet.
     trigger.value = 1;
     expect(notified, 0);
 
-    // A real change reaches the weak reader as well.
+    // A real change reaches the reader as well.
     cached = Object();
     trigger.value = 2;
     expect(notified, 1);

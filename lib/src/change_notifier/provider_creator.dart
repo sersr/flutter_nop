@@ -8,7 +8,7 @@ part of 'notifier_scope.dart';
 class CreatorMixin<T, P> {
   CreatorMixin(this._factory);
 
-  final T Function(ProviderRefParams<P> ref) _factory;
+  final T Function(RefParams<P> ref) _factory;
 
   /// Cached instances, keyed by `(group, key ?? params)`.
   ///
@@ -146,7 +146,7 @@ class CreatorMixin<T, P> {
 ///   its initial value; the slot is what keeps a node alive.
 /// {@endtemplate}
 final class InstanceCreator<T> extends CreatorMixin<T, void> {
-  new(T Function(ProviderRef ref) create) : super((ref) => create(ref));
+  new(T Function(Ref ref) create) : super((ref) => create(ref));
 
   /// A factory that never touches the ref, for providers whose creation has no
   /// dependency to declare.
@@ -161,18 +161,15 @@ final class InstanceCreator<T> extends CreatorMixin<T, void> {
   InstanceCreator.withoutRef(T Function() create) : super((_) => create());
 
   /// {@template nop_creator_watch}
-  /// Reads through one ref. A [BuildContext] attaches the element's strong ref:
-  /// [ProviderContainerManager] owns it, so the instance stays alive as long as
-  /// the element exists and a change rebuilds the element. A [Ref] is used as
-  /// is — the caller owns it (`selfRef`, a factory ref), and its lifetime is
-  /// what pins the instance.
+  /// Reads through one ref. A [BuildContext] mounts the element itself: the
+  /// instance is held for as long as that element is mounted, and a change
+  /// rebuilds it. A [Ref] is mounted as it is — the ref is the reader, and how
+  /// long it lives is how long the instance stays.
   /// {@endtemplate}
   T watch(Object obj, {Object? group, Object? key}) {
-    if (obj is Ref) {
-      return _slotFor(group, null, key).get(obj);
-    }
-    final ref = ProviderContainerMixin.of(obj).attach(obj, T);
-    return _slotFor(group, null, key).get(ref);
+    // A [Ref] mounts itself, a [BuildContext] mounts the element: either way the
+    // read registers one reader and no ticket object.
+    return _slotFor(group, null, key).get(obj);
   }
 
   /// {@template nop_creator_value}
@@ -192,8 +189,7 @@ final class InstanceCreator<T> extends CreatorMixin<T, void> {
   /// upstream never rebuilds this reader.
   /// {@endtemplate}
   T read({Object? group, Object? key}) {
-    final Ref ref = .tempRef();
-    return _slotFor(group, null, key).get(ref);
+    return _slotFor(group, null, key).readTemp();
   }
 
   /// {@template nop_creator_refresh}
@@ -225,8 +221,7 @@ final class InstanceCreator<T> extends CreatorMixin<T, void> {
 /// {@macro nop_creator_shared}
 final class InstanceCreatorParams<T, P extends Object>
     extends CreatorMixin<T, P> {
-  new(T Function(ProviderRefParams<P> ref) create)
-    : super((ref) => create(ref));
+  new(T Function(RefParams<P> ref) create) : super((ref) => create(ref));
 
   /// A factory that needs the params but not the ref: the params still pick the
   /// cache key, while creation declares no dependency edge.
@@ -239,11 +234,7 @@ final class InstanceCreatorParams<T, P extends Object>
 
   /// {@macro nop_creator_watch}
   T watch(Object obj, P params, {Object? group, Object? key}) {
-    if (obj is Ref) {
-      return _slotFor(group, params, key).get(obj);
-    }
-    final ref = ProviderContainerMixin.of(obj).attach(obj, T);
-    return _slotFor(group, params, key).get(ref);
+    return _slotFor(group, params, key).get(obj);
   }
 
   /// {@macro nop_creator_value}
@@ -255,8 +246,7 @@ final class InstanceCreatorParams<T, P extends Object>
 
   /// {@macro nop_creator_read}
   T read(P params, {Object? group, Object? key}) {
-    final Ref ref = .tempRef();
-    return _slotFor(group, params, key).get(ref);
+    return _slotFor(group, params, key).readTemp();
   }
 
   /// {@macro nop_creator_refresh}

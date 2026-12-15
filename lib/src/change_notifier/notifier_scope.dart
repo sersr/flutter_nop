@@ -11,7 +11,6 @@ part 'notifier.dart';
 part 'notify_scope.dart';
 part 'provider.dart';
 part 'provider_base.dart';
-part 'provider_container.dart';
 part 'provider_creator.dart';
 part 'provider_error.dart';
 part 'ref.dart';
@@ -26,7 +25,7 @@ part 'value_notifier.dart';
 ///   value and hold the refs that read them. `.value` subscribes whoever is
 ///   reading right now, and `watch(obj)` name the reader when
 ///   the code runs outside a scope;
-/// * scopes — [NotifyScope] (`.ns`) owns an element and a [ProviderRef] that is
+/// * scopes — [NotifyScope] (`.ns`) owns an element and a [Ref] that is
 ///   pushed for the duration of the build, so a plain `.value` inside it
 ///   subscribes the element. A node recompute and a provider factory push their
 ///   own ref the same way: one stack of readers, never a zone;

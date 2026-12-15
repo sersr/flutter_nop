@@ -1,17 +1,17 @@
 import 'package:flutter_nop/flutter_nop.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-String getFirst(ProviderRef ref) {
+String getFirst(Ref ref) {
   secondProvider.watch(ref);
   return '1';
 }
 
-String getSecond(ProviderRef ref) {
+String getSecond(Ref ref) {
   thirdProvider.watch(ref);
   return '2';
 }
 
-String getThird(ProviderRef ref) {
+String getThird(Ref ref) {
   firstProvider.watch(ref);
   return '3';
 }
@@ -22,7 +22,7 @@ final thirdProvider = InstanceCreator(getThird);
 
 void main() {
   test('provider circle test', () {
-    final ref = Ref.weakRef();
+    final ref = Ref();
     CircularDependencyError? error;
     try {
       firstProvider.watch(ref);

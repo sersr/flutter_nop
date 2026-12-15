@@ -2,6 +2,10 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_nop/flutter_nop.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+/// 一个活到整个文件的读者：边挂在 ref 上，ref 没人持有边就没了。
+final _reader = Ref();
+Ref reader() => _reader;
+
 void main() {
   test('node 产物只创建一次，写入不触发重建', () {
     var created = 0;
@@ -10,7 +14,7 @@ void main() {
       return ValueNotifierRef(ref.params)..watch(ref);
     });
 
-    final node = creator.watch(Ref.weakRef(), 1);
+    final node = creator.watch(reader(), 1);
     expect(created, 1);
     expect(node.value, 1);
 
@@ -21,7 +25,7 @@ void main() {
     expect(created, 1);
     expect(node.value, 5);
     expect(identical(creator.read(1), node), isTrue);
-    expect(identical(creator.watch(Ref.weakRef(), 1), node), isTrue);
+    expect(identical(creator.watch(reader(), 1), node), isTrue);
   });
 
   test('node 产物的 refresh 不会重建', () {
@@ -31,7 +35,7 @@ void main() {
       return ValueNotifierRef(0)..watch(ref);
     });
 
-    final node = creator.watch(Ref.weakRef());
+    final node = creator.watch(reader());
     creator.refresh();
     expect(created, 1);
     expect(identical(creator.read(), node), isTrue);
@@ -82,7 +86,7 @@ void main() {
       return ValueNotifierRef(0);
     });
 
-    final ref = Ref.weakRef();
+    final ref = reader();
     final node = creator.watch(ref);
     expect(created, 1);
 
@@ -99,14 +103,14 @@ void main() {
       return ValueNotifierRef(0);
     });
 
-    final ref = Ref.providerRef(onChanged: () {}, owner: creator);
+    final ref = Ref(onChanged: () {});
     final node = creator.watch(ref);
     expect(created, 1);
 
     ref.dispose();
     await tester.pump(const Duration(seconds: 6));
 
-    final nextRef = Ref.providerRef(onChanged: () {}, owner: creator);
+    final nextRef = Ref(onChanged: () {});
     final next = creator.watch(nextRef);
     expect(created, 2);
     expect(identical(next, node), isFalse);

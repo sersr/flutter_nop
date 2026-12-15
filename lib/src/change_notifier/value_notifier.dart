@@ -3,7 +3,7 @@ part of 'notifier_scope.dart';
 class ValueListenableRef<T>
     with
         RefListenableMixin,
-        RefNodeMixin<ProviderRef>,
+        RefNodeMixin<Ref>,
         NotifierRefMixin,
         ValueListenableRefMixin<T> {
   new _(this.parent) {
@@ -100,14 +100,14 @@ mixin ValueListenableRefMixin<T> on RefListenableMixin, NotifierRefMixin {
   /// Publish a new value: watched elements first, then the dependents.
   void notify() => notifyListeners();
 
-  /// Reads the value and records an edge to one ref, ignoring the scope that is
-  /// reading right now.
+  /// Reads the value and records an edge to one owner, ignoring the scope that
+  /// is reading right now.
   ///
-  /// The reader is whatever [ProviderContainerMixin.attach] resolves [obj] to: a
-  /// [BuildContext] gives the element's own ref, and a [Ref] is taken as is, so
-  /// a caller that already owns a ref (`selfRef`, a factory ref) passes it here.
+  /// A [BuildContext] mounts the element itself, and a [Ref] mounts the owner it
+  /// carries, so a caller that already owns a ref (`selfRef`, a factory ref)
+  /// passes it here.
   T watch(Object obj) {
-    _attachRef(ProviderContainerMixin.of(obj).attach(obj, T));
+    attachReader(obj);
     return readValue();
   }
 }
@@ -115,7 +115,7 @@ mixin ValueListenableRefMixin<T> on RefListenableMixin, NotifierRefMixin {
 class ValueNotifierRef<T extends Object?>
     with
         RefListenableMixin,
-        RefNodeMixin<ProviderRef>,
+        RefNodeMixin<Ref>,
         NotifierRefMixin,
         ValueListenableRefMixin<T> {
   new(this._value);
@@ -139,19 +139,21 @@ class ValueNotifierRef<T extends Object?>
   }
 }
 
-/// Keeps one weak [Ref] per notifier, for as long as the notifier itself lives.
+/// Keeps one ref per notifier, for as long as the notifier itself lives.
 ///
-/// The ref handed here comes from `InstanceCreator.ref()` and is always a
-/// [WeakRef]: no owner, so it registers a weak edge. The object can therefore
-/// still leave `_Hold.strong` and be collected once nothing outside reaches it;
-/// this field only decides when that edge is dropped, not whether the object
-/// stays reachable. A ref with an owner would pin the instance for as long as
-/// the notifier exists.
+/// The ref handed here comes from `InstanceCreator.ref()` and belongs to the
+/// notifier: its owner is the notifier, so the provider stores the notifier
+/// weakly and a change reaches it through [ChangeNotifier.notifyListeners].
+/// [close] drops the ref, which is what lets the provider close.
 ///
 /// Only the first ref is kept. Later reads keep nothing, so their edge goes
 /// away with the ref and the provider never gains a second entry.
 mixin StrongNotifierMixin {
   Ref? _ref;
+
+  /// Declared here so the ref built for this notifier can ring it; the concrete
+  /// classes get the implementation from [ChangeNotifier].
+  void notifyListeners();
 
   /// Whether this notifier is already closed. A closed one keeps nothing, so a
   /// ref handed to it afterwards is not stored.
@@ -204,11 +206,12 @@ Timer _armWeakRetry<T>(
 
 extension StrongValueNotifierExt<T extends StrongNotifierMixin, P>
     on InstanceCreator<T> {
-  /// Reads the notifier and lets it keep the weak edge, so the instance stays
-  /// in the cache until the notifier closes.
+  /// Reads the notifier and lets it keep the edge, so the instance stays in the
+  /// cache until the notifier closes.
   T ref({String? group, Object? key}) {
-    final WeakRef ref = .new();
-    final v = _slotFor(group, null, key).get(ref);
+    final slot = _slotFor(group, null, key);
+    final Ref ref = Ref();
+    final v = slot.get(ref);
     v._addStrong(ref);
     return v;
   }
@@ -219,13 +222,13 @@ extension StrongValueNotifierParamsExt<
   P extends Object
 >
     on InstanceCreatorParams<T, P> {
-  /// Reads the notifier for [params] and lets it keep the weak edge, so the
-  /// instance stays in the cache until the notifier closes.
+  /// Reads the notifier for [params] and lets it keep the edge, so the instance
+  /// stays in the cache until the notifier closes.
   T ref(P params, {String? group, Object? key, Object? info}) {
-    final WeakRef ref = .new();
-    final v = _slotFor(group, params, key).get(ref);
+    final slot = _slotFor(group, params, key);
+    final Ref ref = Ref();
+    final v = slot.get(ref);
     v._addStrong(ref);
-
     return v;
   }
 }

@@ -4,9 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   test('普通 notifier 的 refresh 重播当前值', () {
     final v = ValueNotifierRef(1);
-    final ref = Ref.weakRef();
     var published = 0;
-    ref.addListener(() => published++);
+    final ref = Ref(onChanged: () => published++);
 
     expect(v.watch(ref), 1);
     v.refresh();
@@ -22,9 +21,8 @@ void main() {
       return a.watch(ref) + 1;
     }).val;
 
-    final ref = Ref.weakRef();
     var published = 0;
-    ref.addListener(() => published++);
+    final ref = Ref(onChanged: () => published++);
     expect(node.watch(ref), 2);
 
     await pumpEventQueue();

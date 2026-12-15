@@ -1,14 +1,13 @@
 part of 'notifier_scope.dart';
 
-mixin NotifierRefMixin on RefNodeMixin<ProviderRef> {
+mixin NotifierRefMixin on RefNodeMixin<Ref> {
   @override
-  ProviderRef createChildRef() =>
-      ProviderRef._inner(onChanged: handleInvalidated, owner: this);
+  Ref createChildRef() => Ref(onChanged: handleInvalidated);
 
   /// The value changed: rebuild the elements watching it first, then walk the
   /// dependents.
   ///
-  /// Deliberately not routed through [ProviderRef.invalidate]: that one ends in
+  /// Deliberately not routed through [Ref.invalidate]: that one ends in
   /// `onChanged` -> [handleInvalidated], and a notifier that re-enters its own
   /// dirty path on every publish (`NotifierRef` recomputing) would never settle.
   void notifyListeners() {
@@ -248,14 +247,14 @@ mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
     return _value;
   }
 
-  /// Reads the value and records an edge to one ref.
+  /// Reads the value and records an edge to one owner.
   ///
-  /// [ProviderContainerMixin.attach] resolves the reader: a [BuildContext]
-  /// gives the element's strong ref, a [Ref] is taken as is. Reading never goes
-  /// through [value], so the auto-hold path stays out of it and a node watched
-  /// from inside its own recompute does not subscribe the scope twice.
+  /// A [Ref] is mounted as it is, a [BuildContext] mounts the element itself.
+  /// Reading never goes through [value], so the auto-hold path stays out of it
+  /// and a node watched from inside its own recompute does not subscribe the
+  /// scope twice.
   T? watch(Object obj) {
-    _attachRef(ProviderContainerMixin.of(obj).attach(obj, T));
+    attachReader(obj);
     return _peek;
   }
 
@@ -267,7 +266,7 @@ mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
 class NotifierRefAsync<T>
     with
         RefListenableMixin,
-        RefNodeMixin<ProviderRef>,
+        RefNodeMixin<Ref>,
         NotifierRefMixin,
         NotifierScopeRefMixin<T> {
   new(this.builder, {this.retryDuration = const .new(seconds: 5)});
@@ -336,7 +335,7 @@ class NotifierRefAsync<T>
 class NotifierRef<T>
     with
         RefListenableMixin,
-        RefNodeMixin<ProviderRef>,
+        RefNodeMixin<Ref>,
         NotifierRefMixin,
         NotifierScopeRefMixin<T> {
   new(this.builder, {this.retryDuration = const .new(seconds: 5)});
@@ -366,7 +365,7 @@ class NotifierRef<T>
   /// node for its value gets it computed, never a `null` cast.
   @override
   T watch(Object obj) {
-    _attachRef(ProviderContainerMixin.of(obj).attach(obj, T));
+    attachReader(obj);
     return _readNow();
   }
 

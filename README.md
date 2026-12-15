@@ -4,8 +4,11 @@ example: [router_demo](https://github.com/sersr/router_demo)
 
 ## state manager
 
-Nodes hold a value and record the refs that read them; providers are lazily
-created objects cached by their creator. The full guide is
+Nodes hold a value and record the **owners** that read them; providers are
+lazily created objects cached by their creator. An owner — an element, a state, a
+node — is held weakly and keyed by identity, so one owner is one edge, a reader
+never pins a provider, and a provider closes at the end of the turn in which its
+last owner left. The full guide is
 [doc/change_notifier.md](./doc/change_notifier.md).
 
 ```dart
@@ -42,7 +45,7 @@ Widget counterText(BuildContext context) {
 ```
 
 `Counter.provider.watch(context)` is the shorter form when the widget has no ref
-of its own. Inside a `ProviderBase` instance every edge is explicit too — use
+of its own — it mounts the element itself, no ticket object in between. Inside a `ProviderBase` instance every edge is explicit too — use
 `selfRef` (`count.watch(selfRef)`), or `provider.read()` when no edge is wanted.
 
 ## route generator

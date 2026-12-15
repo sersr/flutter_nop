@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+
 import 'package:flutter_nop/flutter_nop.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -19,10 +20,9 @@ Future<bool> gcUntil(bool Function() done, {int rounds = 300}) async {
   return done();
 }
 
-/// 一个读到 [source] 的读者，返回后它就没有任何强引用了。
+/// 一个读到 [source] 的读者，返回后 owner 和 ref 都没有任何强引用了。
 void readOnce(ValueNotifierRef<int> source) {
-  final reader = Ref.weakRef();
-  source.watch(reader);
+  source.watch(Ref());
 }
 
 /// 一个必然失败的 [NotifierRefAsync]，返回时重试定时器已经 armed。
@@ -51,7 +51,7 @@ void main() {
 
   test('读者还活着时，依赖条目不会提前消失', () async {
     final source = ValueNotifierRef(0);
-    final reader = Ref.weakRef();
+    final reader = Ref();
     source.watch(reader);
     expect(source.hasDependents, isTrue);
 

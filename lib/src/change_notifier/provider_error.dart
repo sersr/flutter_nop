@@ -13,7 +13,7 @@ part of 'notifier_scope.dart';
 T _runCreatorFactory<T, P>(
   CreatorMixin<T, P> creator,
   RefListenableMixin owner,
-  ProviderRefParams<P> ref,
+  RefParams<P> ref,
 ) {
   final stack =
       Zone.current[CreationFrame._key] as List<CreationFrame>? ??
