@@ -90,22 +90,23 @@ final class Ref with ChangeNotifier {
   }
 }
 
-/// Refs that are reading right now, innermost last.
+/// Elements that are reading right now, innermost last.
 ///
 /// A scope is pushed for the duration of one element build and popped when it
-/// returns. `.value` inside that window subscribes the element, the way
-/// `watch(ref)` would. It is deliberately the only scope: a factory or a node
-/// builder creates objects and runs their constructors, so a read there would
-/// belong to whatever object happens to be constructed, not to the provider;
-/// those places declare their edges explicitly with `watch(ref)`.
+/// returns. `.value` inside that window subscribes the element's own ref, the
+/// way `watch(ref)` would, and attaches provider slots to the nearest
+/// [ProviderContainer]'s manager. It is deliberately the only scope: a factory
+/// or a node builder creates objects and runs their constructors, so a read
+/// there would belong to whatever object happens to be constructed, not to the
+/// provider; those places declare their edges explicitly with `watch(ref)`.
 ///
 /// Everything is a stack of plain objects on purpose: no zone, so an exception
 /// or an early return cannot leave a reader behind as long as the pusher pops
 /// in `finally`.
-final _readers = <Ref>[];
+final _readers = <BuildContext>[];
 
 /// The scope a `.value` read should subscribe to, `null` for a plain read.
-Ref? get _currentReader => _readers.isEmpty ? null : _readers.last;
+BuildContext? get _currentContext => _readers.isEmpty ? null : _readers.last;
 
 /// Whether a plain `.value` read subscribes the scope that is reading it.
 ///
@@ -158,13 +159,30 @@ mixin RefListenableMixin {
   /// building rather than the object being constructed; both of them receive a
   /// ref and declare their edges with `watch(ref)` instead.
   ///
-  /// Outside an element build ([_currentReader] is null) it does nothing: a
+  /// Outside an element build ([_currentContext] is null) it does nothing: a
   /// top-level read stays inert. Skipped entirely while [autoHoldEnabledGlobal]
   /// or [autoHoldEnabled] is `false`.
   void _autoHold() {
     if (!autoHoldEnabledGlobal || !autoHoldEnabled) return;
-    if (_currentReader case final ref?) attachReader(ref);
+    final context = _currentContext;
+    if (context == null) return;
+    attachContainer(context);
+    if (context is NotifyScopeElementMixin) {
+      attachReader(context.ownRef);
+    } else {
+      attachReader(context);
+    }
   }
+
+  /// Hook for provider slots: a read inside an element build attaches to the
+  /// nearest container scope. Nodes have no container lifetime and ignore it.
+  void attachContainer(BuildContext context) {}
+
+  /// `true` while the object is kept alive by a container manager.
+  ///
+  /// Only container-managed provider slots use it; nodes and legacy unmanaged
+  /// slots keep the dependent-driven lifecycle.
+  bool get isContainerManaged => false;
 
   /// `true` while at least one owner is registered.
   bool get hasDependents => _weakRefs.isNotEmpty;
@@ -259,8 +277,9 @@ mixin RefListenableMixin {
     // Nobody is registered: the cached object is stale and there is nobody to
     // tell. The holder drops it now instead of waiting for the dispose timer,
     // and the next read builds a fresh one — no dirty flag has to survive the
-    // gap between the two.
-    if (hasNoDependents) {
+    // gap between the two. A container-managed slot keeps its object even with
+    // no readers: its lifetime belongs to the container, not to this set.
+    if (hasNoDependents && !isContainerManaged) {
       onNoDependents();
       return;
     }

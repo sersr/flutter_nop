@@ -211,7 +211,11 @@ class MaterialIgnorePage<T> extends MaterialPage<T> with RouteQueueEntryPage {
     // The scope lets the subtree find the entry and its route without walking up
     // to `ModalRoute`. A read inside the page mounts the element that made it,
     // so a page's providers live exactly as long as the page's elements do.
-    child = RouteQueueEntryScope(entry: entry, route: route, child: child);
+    child = RouteQueueEntryScope(
+      entry: entry,
+      route: route,
+      child: ProviderContainer(child: child),
+    );
     if (entry.isErrorEntry) return child;
 
     final bucket = RouteRestorable.maybeOf(context)?.bucket;

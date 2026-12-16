@@ -12,6 +12,17 @@ void _dependOnProvider(ProviderBase owner, RefListenableMixin provider) {
   final providers = _providerEdges[owner] ??= <RefListenableMixin>{};
   if (providers.add(provider)) {
     provider.mount(owner);
+    // An internal read still belongs to whatever containers own the instance:
+    // the dependency is kept alive by the same scopes, without creating a
+    // separate reference count between providers.
+    if (provider case final ContainerManagedMixin managed) {
+      final managers = owner._slot?._managers;
+      if (managers != null && managers.isNotEmpty) {
+        for (final manager in List.of(managers)) {
+          managed.attachManager(manager);
+        }
+      }
+    }
   }
 }
 
@@ -23,14 +34,6 @@ void _detachProviderEdges(ProviderBase owner) {
     provider.unmount(owner);
   }
   providers.clear();
-}
-
-abstract class StrongProviderBase with ProviderBase, RefKeeperMixin {
-  @override
-  void _disposeInner() {
-    close();
-    super._disposeInner();
-  }
 }
 
 /// Base class for objects built by an [InstanceCreator].

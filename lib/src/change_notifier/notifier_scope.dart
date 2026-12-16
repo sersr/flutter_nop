@@ -11,6 +11,7 @@ part 'notifier.dart';
 part 'notify_scope.dart';
 part 'provider.dart';
 part 'provider_base.dart';
+part 'provider_container.dart';
 part 'provider_creator.dart';
 part 'provider_error.dart';
 part 'ref.dart';

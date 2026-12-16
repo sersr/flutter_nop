@@ -38,25 +38,24 @@ class NotifyScopeElement extends ComponentElement with NotifyScopeElementMixin {
   String? get debugLabel => widget.debugLabel;
   @override
   Widget build() {
-    // The builder reads nodes: while it runs, this element is the reader every
-    // `.value` subscribes to. Pushed and popped synchronously, so an exception
-    // in the builder cannot leave the scope behind.
+    // The builder reads nodes: while it runs, this element is the reader
+    // scope every `.value` and auto-held provider attaches to. Pushed and
+    // popped synchronously, so an exception in the builder cannot leave the
+    // scope behind.
     final ref = ownRef;
-    _readers.add(ref);
+    _readers.add(this);
     try {
-      switch (builder) {
-        case WidgetBuilder builder:
-          return builder(this);
-        case ProviderCallback builder:
-          return builder(this, ref);
-        case Widget Function() builder:
-          return builder();
-      }
-      throw StateError(
-        'NotifyScope: unsupported builder ${builder.runtimeType}. '
-        'Expected Widget Function(), Widget Function(BuildContext) '
-        'or Widget Function(BuildContext, Ref).',
-      );
+      final Widget child = switch (builder) {
+        WidgetBuilder builder => builder(this),
+        ProviderCallback builder => builder(this, ref),
+        Widget Function() builder => builder(),
+        _ => throw StateError(
+          'NotifyScope: unsupported builder ${builder.runtimeType}. '
+          'Expected Widget Function(), Widget Function(BuildContext) '
+          'or Widget Function(BuildContext, Ref).',
+        ),
+      };
+      return ProviderContainerScope(manager: manager, child: child);
     } finally {
       _readers.removeLast();
     }
@@ -71,6 +70,7 @@ class NotifyScopeElement extends ComponentElement with NotifyScopeElementMixin {
 
 mixin NotifyScopeElementMixin on Element {
   late final Ref ownRef = Ref(onChanged: markNeedsBuild);
+  late final ContainerManager manager = ContainerManager();
 
   /// A rebuild re-records every edge it wants, so the previous ones go first.
   /// Without this a builder that stopped reading a provider would keep its ref
@@ -84,6 +84,7 @@ mixin NotifyScopeElementMixin on Element {
   @override
   void unmount() {
     ownRef.dispose();
+    manager.dispose();
     super.unmount();
   }
 }

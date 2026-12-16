@@ -9,7 +9,7 @@ final class Box {
 
 void main() {
   testWidgets('provider 通过 watch(ref) 读 notifier，值变化后重建并刷新元素', (tester) async {
-    final notifier = StrongValueNotifier(0);
+    final notifier = ValueNotifier(0);
     var created = 0;
     final creator = InstanceCreator<Box>((ref) {
       created++;
@@ -41,7 +41,7 @@ void main() {
   });
 
   testWidgets('watch(ref) 也刷新元素', (tester) async {
-    final notifier = StrongValueNotifier(0);
+    final notifier = ValueNotifier(0);
     var created = 0;
     final creator = InstanceCreator<Box>((ref) {
       created++;

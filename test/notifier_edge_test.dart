@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_nop/flutter_nop.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -61,7 +62,7 @@ void main() {
   });
 
   test('.al 对同一个源只给一个节点', () {
-    final source = StrongValueNotifier(0);
+    final source = ValueNotifier(0);
     expect(identical(source.al, source.al), isTrue);
     expect(identical(ValueListenableRef<int>(source), source.al), isTrue);
   });

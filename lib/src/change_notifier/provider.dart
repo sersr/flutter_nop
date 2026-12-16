@@ -34,7 +34,11 @@ bool _isNodeProduct<T>() => <T>[] is List<RefListenableMixin>;
 /// [_ProviderInstance] for a plain value, a [_NodeInstance] for a live node.
 /// What that changes for a caller is spelled out on [InstanceCreator].
 abstract class _Slot<T, P>
-    with RefListenableMixin, RefNodeMixin<RefParams<P>>, ProviderMixin<T> {
+    with
+        RefListenableMixin,
+        RefNodeMixin<RefParams<P>>,
+        ProviderMixin<T>,
+        ContainerManagedMixin {
   /// The creator this slot belongs to.
   CreatorMixin<T, P> get creator;
 
@@ -238,6 +242,7 @@ final class _ProviderInstance<T, P> extends _Slot<T, P>
       if (!wasReady) rethrow;
     } finally {
       _building = wasBuilding;
+      _attachManagersToDependencies();
     }
   }
 
@@ -247,7 +252,7 @@ final class _ProviderInstance<T, P> extends _Slot<T, P>
   /// A factory that is still running owns the slot until it returns.
   @override
   void onNoDependents() {
-    if (_building) return;
+    if (_building || isContainerManaged) return;
     _dispose();
   }
 
@@ -342,12 +347,61 @@ mixin _InstanceSlotMixin<T, P> on _Slot<T, P> {
   @override
   bool get isClosed => _closed;
 
+  @override
+  bool get isContainerManaged => hasManagers;
+
+  @override
+  void attachContainer(BuildContext context) {
+    final manager = ProviderContainer.maybeOf(context);
+    if (manager != null) attachManager(manager);
+  }
+
+  @override
+  void onManagerAttached(ContainerManagerMixin manager) {
+    _cancelTimers();
+    _attachManagerToDependencies(manager);
+  }
+
+  @override
+  void onLastManagerRemoved() {
+    _dispose();
+  }
+
+  void _attachManagerToDependencies(ContainerManagerMixin manager) {
+    final providers = childRef._providers;
+    if (providers != null) {
+      for (final provider in List.of(providers)) {
+        if (provider case final ContainerManagedMixin managed) {
+          managed.attachManager(manager);
+        }
+      }
+    }
+    if (_peek case final ProviderBase product) {
+      final edges = _providerEdges[product];
+      if (edges != null) {
+        for (final provider in List.of(edges)) {
+          if (provider case final ContainerManagedMixin managed) {
+            managed.attachManager(manager);
+          }
+        }
+      }
+    }
+  }
+
+  void _attachManagersToDependencies() {
+    if (!hasManagers) return;
+    for (final manager in List.of(_managers)) {
+      _attachManagerToDependencies(manager);
+    }
+  }
+
   /// The value, building one when the slot is empty, and subscribing whatever
   /// scope is reading right now the way `watch(ref)` would.
   @override
   T get value {
+    final result = instance;
     _autoHold();
-    return instance;
+    return result;
   }
 
   /// The object, building one when the slot is empty.
@@ -369,13 +423,15 @@ mixin _InstanceSlotMixin<T, P> on _Slot<T, P> {
     return _peek;
   }
 
-  /// `creator.read()`: a one-shot read — it holds nothing and only buys another
-  /// [grace].
+  /// `creator.read()`: outside a build scope it is a one-shot read that only
+  /// buys another [grace]; inside `.ns` it auto-holds the current element the
+  /// same way `.value` does.
   @override
   T readTemp() {
-    onTempRead();
+    final result = instance;
     _autoHold();
-    return instance;
+    onTempRead();
+    return result;
   }
 
   @override
@@ -386,17 +442,21 @@ mixin _InstanceSlotMixin<T, P> on _Slot<T, P> {
       return creator._slotFor(group, params, key).get(reader);
     }
 
+    final result = instance;
+    if (reader is BuildContext) {
+      final manager = ProviderContainer.maybeOf(reader);
+      if (manager != null) attachManager(manager);
+    }
     attachReader(reader);
     _autoHold();
-    return instance;
+    return result;
   }
 
   /// Closes an object that leaves the slot for good: replaced by a rebuild, or
   /// dropped when the slot itself closes.
   ///
-  /// It runs the same steps for both paths — detach the back-pointer, close
-  /// the [RefKeeperMixin] ref, run `onDispose`, then drop the read edges
-  /// the object kept through `watch(this)`.
+  /// It runs the same steps for both paths — detach the back-pointer, run
+  /// `onDispose`, then drop the read edges the object kept through `watch(this)`.
   void _retire(ProviderBase instance) {
     instance._slot = null;
     instance._disposeInner();
@@ -437,6 +497,7 @@ mixin _InstanceSlotMixin<T, P> on _Slot<T, P> {
     if (_closed) return;
     _phase = _SlotPhase.closed;
     _cancelTimers();
+    releaseManagers();
 
     final instance = _peek;
     _object = null;
@@ -459,7 +520,7 @@ mixin _InstanceSlotMixin<T, P> on _Slot<T, P> {
   /// the slot closes at the end of the turn. An owner only exists while it is
   /// alive, so "somebody reads it" and "it has to stay" are the same question.
   void _syncSlot() {
-    if (_closed) return;
+    if (_closed || hasManagers) return;
 
     if (hasDependents) {
       _cancelClose();
@@ -482,7 +543,7 @@ mixin _InstanceSlotMixin<T, P> on _Slot<T, P> {
     _closeScheduled = true;
     scheduleMicrotask(() {
       _closeScheduled = false;
-      if (_closed || hasDependents) return;
+      if (_closed || hasDependents || hasManagers) return;
       _dispose();
     });
   }
@@ -492,7 +553,9 @@ mixin _InstanceSlotMixin<T, P> on _Slot<T, P> {
   /// gone.
   void _armClose() {
     _cancelClose();
-    _closeTimer = Timer(grace, _dispose);
+    _closeTimer = Timer(grace, () {
+      if (!hasManagers) _dispose();
+    });
     _enterGrace();
   }
 
@@ -527,7 +590,9 @@ mixin _InstanceSlotMixin<T, P> on _Slot<T, P> {
   /// buy the object another full [grace].
   @override
   void onTempRead() {
-    if (_closed || _object == null || !hasNoDependents) return;
+    if (_closed || _object == null || !hasNoDependents || hasManagers) {
+      return;
+    }
     _cancelClose();
     _armClose();
   }

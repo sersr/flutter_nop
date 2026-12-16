@@ -18,7 +18,7 @@ Everything described here lives in `lib/src/change_notifier/`.
 | --- | --- | --- |
 | `ValueNotifierRef` / `ValueListenableRef` / `AList` / `AMap` | `value_notifier.dart`, `notifier_list.dart`, `notifier_map.dart` | observable state |
 | `NotifierRef` / `NotifierRefAsync` | `notifier.dart` | derived (computed) state |
-| `NotifyScope` (`.ns`) | `notify_scope.dart` | the element that owns a `Ref` and rebuilds |
+| `NotifyScope` (`.ns`) | `notify_scope.dart` | the element that owns a `Ref`, a `ContainerManager` and rebuilds |
 | `RefListenableMixin` / `RefNodeMixin` | `ref.dart`, `ref_node.dart` | dependents, cascade, the node's own `childRef` |
 | `ProviderMixin` + `_InstanceSlotMixin` + `_ProviderInstance` | `provider.dart` | instance lifetime on the provider side |
 | `CreatorMixin` / `InstanceCreator` / `InstanceCreatorParams` | `provider_creator.dart` | cache + factory + read API + cycle detection |
@@ -257,9 +257,8 @@ What that means in practice:
   it. A value slot retires the object it drops if it is a `ProviderBase`
   (`onDispose`, `close`, its own `ref`) and only drops anything else; a node slot
   drops it either way;
-- `ProviderBase` is **not** a node (`StrongProviderBase` is the one that adds
-  `RefKeeperMixin`): it keeps the rebuild lifecycle, `onInit`/`onDispose`,
-  and the close path.
+- `ProviderBase` is **not** a node: it keeps the rebuild lifecycle,
+  `onInit`/`onDispose`, and the close path.
 
 ### Reading a provider
 
@@ -353,9 +352,9 @@ dependent is notified. Every mounted owner is told, and since all of them are
 weak they all have to rebuild on the new object.
 A `ProviderBase` rebuilds like any other object. If the factory hands back the
 same instance the shortcut still applies; a new instance replaces the old one,
-and the old one is closed on the spot: `close()`, `onDispose`, then its own `ref`
-drops the edges it read through. So its readers always end up on the object that
-is currently in the slot.
+and the old one is retired on the spot: `onDispose`, then the edges it kept
+through `watch(this)` are dropped. So its readers always end up on the object
+that is currently in the slot.
 
 - GC only edits the dependent set. When an owner is collected its edge is gone
   already, the finalizer just removes the dead entry; whether a provider closes
@@ -401,6 +400,65 @@ A ref you construct is yours to `dispose()`: it drops its edges and tells the
 providers one reader is gone. Internal refs do the same through
 `_detachProviders` → `unmount` — there is no separate close path, and a second
 call is a no-op.
+
+### Page scope: `ProviderContainer`
+
+Without a scope, a provider slot closes when its dependent set reaches zero,
+and the slot holds that set weakly. That only works while every reader is owned
+from the outside. If the provider product itself strongly holds a `Ref` that is
+mounted on its own slot — for example a product stores a `Ref` in a field and
+calls `provider.watch(ref)` on itself — the graph becomes:
+
+```
+creator cache -> slot -> product -> Ref -> slot
+```
+
+The slot's weak entry points at a `Ref` that the product keeps reachable, so it
+is never collected, `hasDependents` is never false, and neither the slot, the
+product, nor `onDispose` is ever released. GC cannot break this cycle because
+the product is rooted by the creator cache.
+
+`ProviderContainer` gives the page a deterministic lifetime instead:
+
+```dart
+ProviderContainer(
+  child: Builder(
+    builder: (context) {
+      // watch(context) attaches the provider slot to this container's manager;
+      // internal dependency edges do not add a separate reference count.
+      return Text('${CartSummary.provider.watch(context).total}');
+    },
+  ),
+)
+```
+
+A slot records every manager that references it and only closes once the last
+manager is disposed. The manager's back-reference is strong, while the slot's
+reader set (`_weakRefs`) keeps only notification and invalidation edges.
+Internal reads through `watch(this)` stay internal edges: they are owned by the
+same container and are cleaned up when the provider object is released. A
+cycle between providers therefore no longer pins either one once the container
+is gone. Reads outside any `ProviderContainer` keep the dependent-driven
+lifecycle, so a `Ref` buried in an unmanaged product still has to be avoided;
+when a page scope is present, never hand-own that ref instead.
+
+Every `.ns` element also owns a `ContainerManager` and wraps its built child in
+a `ProviderContainerScope`. Reads through the `.ns` element itself or any
+descendant context below it attach to that manager, and unmounting the `.ns`
+disposes it. A `.ns` inside a `ProviderContainer` therefore has its own local
+scope, while a slot read from both scopes stays alive until both are gone.
+
+### Internal reads and `watch(BuildContext)`
+
+`watch(context)` attaches the slot to the nearest `ProviderContainer.maybeOf`
+when the reader is a `BuildContext`. A `NotifyScopeElementMixin` returns its
+own manager, and its built child is wrapped in a `ProviderContainerScope` so
+descendant contexts resolve the same manager. Inside a `.ns` builder the
+element's `ownRef` is the notification reader, while the context still
+determines the container. `read()` inside that element scope attaches the same
+way without subscribing the element; outside a container it still releases
+after `grace`. `watch(ref)` and `watch(this)` only register dependency edges;
+they never attach a new container.
 
 ## 6. Refresh and invalidate
 
@@ -452,12 +510,15 @@ is not walked.
 
 ## 7. Routes
 
-There is no container layer any more. `ProviderContainer`, its manager and the
-`AttachRef` ticket are gone: a read mounts the owner — for a widget, the element
-itself — so a screen's providers live exactly as long as the elements that read
-them, and "rebuild the whole screen" is not a provider operation to begin with.
-A subtree that has to be re-read wholesale re-keys its elements or rebuilds from
-its own state; nothing in this layer fans out per route.
+`ProviderContainer` is a widget-level lifetime scope, not a route manager: it
+has no relation to `ModalRoute` and can wrap any subtree (a page body, a tab,
+or an app-level shell). A `BuildContext` read below it attaches the provider
+slot to its `ContainerManager`, which keeps the slot alive until the container
+is unmounted; when several containers reference the same slot, it closes when
+the last one is gone. Outside any container the old element/ref driven behavior
+is unchanged, so "rebuild the whole screen" is still not a provider operation to
+begin with. A subtree that has to be re-read wholesale re-keys its elements or
+rebuilds from its own state; nothing in this layer fans out per route.
 
 What is left of the route side is not about providers: `MaterialIgnorePage.wrap`
 puts the route's child inside a `RouteQueueEntryScope`, so the subtree can find
@@ -503,3 +564,9 @@ scope carries the bucket down.
   Keep both the node and the owner alive outside the build (§5).
 - A `dispose()`d `Ref` is closed for good: it cannot be reattached to a provider
   or reused as a reader.
+- **A watched object that strongly references its own reader is never
+  released.** If the product kept by a slot also keeps the `Ref` mounted on that
+  slot (a field, a holder object, etc.), `creator cache -> slot -> product -> Ref
+  -> slot` is a rooted strong cycle: the weak edge stays alive, `hasDependents`
+  never drops to zero, and neither the product nor its `onDispose` is ever
+  released. Keep refs owned by an outside owner and `dispose()` them.

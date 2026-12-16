@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:nop/nop.dart';
 
+import '../change_notifier/notifier_scope.dart';
 import 'web/history_state.dart';
 
 part 'delegate.dart';

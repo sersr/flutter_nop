@@ -198,8 +198,20 @@ final result = await entry.popped;
   `Ref`。字段和方法直接从实例上读。
 - `Ref` 是有身份的 owner：通过同一个 ref 两次读取同一个 provider 只算 **一条**
   边。释放 ref 会移除它的所有边，已释放的 ref 不能再次使用。
-- owner 是弱持有；provider 不会把读取方钉住。真正让 provider 存活的是已挂载的
-  element 或被持有的 ref。
+- owner 是弱持有；provider 不会把读取方钉住。没有容器时，让 provider 存活的是
+  已挂载的 element 或被持有的 ref。
+- 页面级生命周期用 `ProviderContainer` 接管：`watch(context)` 会把 provider 槽位
+  登记到最近的容器管理器，多个容器共享时计数，最后一个容器卸载才释放；容器内部
+  通过 `watch(this)` 建立的依赖不单独计数，随对象一起释放。在 element build
+  作用域内调用 `read()` 也会登记容器，但它仍然不订阅 element；拿不到管理器时按
+  grace 倒计时释放。
+- **没有 `ProviderContainer` 时，被 watch 的对象不能自己强引用它的 reader，否则
+  永远不会释放。** 比如产物内部保存一个挂在自己槽位上的 `Ref`（或保存了持有该
+  ref 的对象），就会形成 `creator 缓存 → 槽位 → 产物 → Ref → 槽位` 的强引用环：
+  槽位里的弱边指向的 ref 被产物一直保活，`hasDependents` 永远不为空，槽位、产物
+  和 `onDispose` 都不会释放，GC 也打不破这个环。接入 `ProviderContainer` 后释放
+  由容器驱动，这个环不会再钉住槽位；仍建议 ref 由外部 owner 持有，不用时
+  `dispose()`。
 - `.ns` 只作用于它的 builder 函数体。在 builder 运行之前、外层 `build` 中的
   `.value` 读取只是普通读取。
 
@@ -481,7 +493,36 @@ final summary = CartSummary.provider.watch(context);
 
 除非有东西持续 watch，否则 provider 并不是全局单例。页面级 provider 的生命周期
 和 watch 它的 element 一样长；如果状态需要比 widget 活得更久，就让它被生命周期
-更长的 owner 持续 watch（例如被多个路由读取的节点，或应用级 element）。
+更长的 owner 持续 watch（例如被多个路由读取的节点，或应用级 element）。需要由
+页面统一接管实例释放时，在页面顶部包一层 `ProviderContainer`，其中的
+`watch(context)` 会登记到容器；多个容器共享同一实例时等最后一个容器卸载再释放。
+每个 `.ns` element 也自带 `ContainerManager`，在其 builder 或子树里通过
+context watch 的 provider 会挂到该 manager 上，`.ns` 卸载时一并释放。
+
+### 10. 不要让被 watch 的对象强引用自己的 reader（旧路径限制）
+
+```dart
+// 没有 ProviderContainer 时的危险写法：产物自己保存了挂在自己槽位上的 Ref。
+// creator 缓存 → 槽位 → 产物 → Ref → 槽位 形成强引用环：
+// 槽位永远有依赖，产物和 onDispose 永远不会被释放，GC 也回收不了。
+final class Node extends ProviderBase {
+  ...
+}
+```
+
+```dart
+// 正确：Ref 由外部 owner 持有，在不再需要时 dispose()；
+// 页面级的 provider 则放进 ProviderContainer，由容器计数决定释放时机。
+final ref = Ref();
+provider.watch(ref);
+// ...
+ref.dispose();
+```
+
+槽位只在依赖归零时关闭，而依赖表本身是弱引用；一旦被 watch 的产物强持有挂在
+自己槽位上的那个 `Ref`，弱边指向的对象就变成了永远可达，槽位再也不会关闭。
+接入 `ProviderContainer` 后释放由容器管理器驱动，这个环不会再卡住槽位，但
+ref 的寿命仍应由外部 owner 决定，不要把它藏进被 watch 的对象里。
 
 ## Provider 细节
 
