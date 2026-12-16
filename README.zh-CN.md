@@ -73,14 +73,14 @@ final scores = <String, int>{}.val.aMap; // AMap<String, int>
 
 当 `NotifierRef` 读取的节点发生变化时，它会重新计算。给它一个接收自身
 `Ref` 的 builder 即可；在 builder 内读取 `.value` 已经作用于这个节点，
-也可以用 `watch(ref)` 显式声明依赖边：
+也可以用 `watchRef(ref)` 显式声明依赖边：
 
 ```dart
 final first = 'Ada'.val;
 final last = 'Lovelace'.val;
 
 late final fullName = ((Ref ref) {
-  return '${first.watch(ref)} ${last.watch(ref)}';
+  return '${first.watchRef(ref)} ${last.watchRef(ref)}';
 }).val; // NotifierRef<String>
 ```
 
@@ -90,25 +90,19 @@ late final fullName = ((Ref ref) {
 
 ### 3. Provider
 
-Provider 是由 `InstanceCreator` 缓存、惰性创建的对象。它的工厂函数会收到
-provider 自己的 `Ref`；需要 **重建该 provider** 的依赖要在工厂里用
-`watch(ref)` 声明：
+Provider 是由 `PageInstanceCreator` 在 `PageScope` 中缓存、惰性创建的对象。
+`PageScope` 持有实例、调用 `ProviderBase` 生命周期并在页面作用域释放时销毁它：
 
 ```dart
 final items = <String>[].val.aList;
-final discount = false.val;
 
 final class CartSummary extends ProviderBase {
-  CartSummary(this.count, this.discount);
+  CartSummary(this.count);
 
   final int count;
-  final bool discount;
 
-  static final provider = InstanceCreator(
-    (ref) => CartSummary(
-      items.watch(ref).length, // 重建边：items -> CartSummary
-      discount.watch(ref),     // 重建边：discount -> CartSummary
-    ),
+  static final provider = PageInstanceCreator<CartSummary>(
+    () => CartSummary(items.value.length),
   );
 
   @override
@@ -117,27 +111,16 @@ final class CartSummary extends ProviderBase {
   void onDispose() => debugPrint('summary disposed');
 }
 
-Widget cartSummary() {
-  return (context, ref) {
-    final summary = CartSummary.provider.watch(ref);
-    return Text('${summary.count} items${summary.discount ? ' · sale' : ''}');
-  }.ns;
-}
-```
-
-当 widget 自己没有 ref 时，`CartSummary.provider.watch(context)` 是更短的写法：
-它直接挂载该 element，并在 provider 变化时触发 element 重建：
-
-```dart
 Widget cartSummary(BuildContext context) {
   final summary = CartSummary.provider.watch(context);
   return Text('${summary.count} items');
 }
 ```
 
-provider 在第一次 `watch` 时创建，只要还有至少一个 owner 在 watch 它就保持存活；
-最后一个 owner 离开后，它会在当前事件轮次结束时销毁（调用 `onDispose`）。
-不需要容器，也不需要记得手动调用 `dispose()`。
+`ProviderContainer`（路由页面会自动包一层）为子树提供最近的 `PageScope`。
+跨页面共享实例使用 `PageInstanceCreator.shared(...)`：每个读取它的页面作用域
+持有一个租约，最后一个页面退出时释放。`ProviderBase` 方法内可以用
+`Other.provider.watchProvider(this)` 在当前实例所属的 `PageScope` 中读取依赖。
 
 ### 4. 路由
 
@@ -170,50 +153,33 @@ final result = await entry.popped;
 
 读取状态有两种形式：
 
-- **节点上的 `value`**：只在读取作用域内才会订阅。唯一的作用域是由 `.ns`
-  （或派生节点/provider 的 builder）压入的 element 构建过程。在其他任何地方
-  （普通的 `State.build`、事件回调、测试中），`.value` 只是普通读取，不会订阅。
-- **`watch(owner)`**：所有地方都可以使用的显式形式。`watch` 返回的是
-  **值**（节点）或**实例**（provider），而不是句柄。`owner` 指定读取方：
-  - `BuildContext` 会挂载对应的 element（`watch(context)`）；
-  - `Ref` 会挂载这个 ref 本身（`watch(ref)`）；
-  - 在 `ProviderBase` 内部，`this` 就是 owner：`watch(this)` 会在实例生命周期内
-    持有方法里读取到的内容。
+- **节点的 `value`**：只在读取作用域内订阅。唯一的读取作用域是 `.ns`（或派生节点
+  builder）在构建期间压入的元素作用域；普通 `State.build`、事件回调、测试中的
+  `.value` 只是普通读取。
+- **`watch`**：所有地方都可以使用的显式形式，返回**值**（节点）或**实例**
+  （provider），不是句柄。读取方由方法名指定：
+  - `node.watch(context)` 挂载该 element；
+  - `node.watchRef(ref)` 挂载 ref 本身；
+  - `Other.provider.watchProvider(this)` 在 ProviderBase 所属页面作用域读取；
+  - `creator.watch(context)` / `creator.read(scope)` 从页面作用域读取 provider。
 
 | 读取发生的位置 | 写法 | 什么会变化 |
 | --- | --- | --- |
-| `.ns` builder 内（`() => ... .ns`、`(context) => ... .ns`、`(context, ref) => ... .ns`） | `node.value`、`provider.watch(context)` | `.ns` 对应的 element 重建 |
-| 普通 `StatelessWidget` / `State.build` | `node.watch(context)`、`provider.watch(context)` | 该 element 重建（加不加 `.ns` 都可以） |
-| `.ns` builder 内同时需要 `Ref` 给 provider 用 | `(context, ref) => ... provider.watch(ref)` | `.ns` 对应的 element 重建 |
-| provider 工厂（`InstanceCreator` / `InstanceCreatorParams`） | `other.watch(ref)`、`node.watch(ref)` | 源变化时重建 provider |
-| 派生节点 builder（`NotifierRef` / `NotifierRefAsync`） | `node.value` 或 `node.watch(ref)` | 派生节点重新计算 |
-| `ProviderBase` 方法中需要 **持有** provider | `other.watch(this)` | 边在实例生命周期内存在；实例本身 **不会** 重建 |
-| `ProviderBase` 方法中需要 **响应变化** | 自己的 `Ref(onChanged: ...)`，在 `onDispose()` 中释放 | 变化时回调；不触发重建 |
-| 事件回调 / 一次性读取，不需要边 | `creator.read()` | 按需创建，不订阅 |
-| 查看已经创建好的 provider | `creator.value()` | 未创建时返回 `null`；绝不触发创建 |
+| `.ns` builder 内 | `node.value`、`node.watch(context)` | `.ns` 对应的 element 重建 |
+| 普通 `StatelessWidget` / `State.build` | `node.watch(context)` | 该 element 重建 |
+| `.ns` builder 内同时需要 `Ref` | `node.watchRef(ref)` | `.ns` 对应的 element 重建 |
+| 派生节点 builder（`NotifierRef` / `NotifierRefAsync`） | `node.watchRef(ref)` | 派生节点重新计算 |
+| `ProviderBase` 方法内 | `Other.provider.watchProvider(this)` | 在 owner 的 `PageScope` 中读取/创建 |
+| 事件回调 / 一次性读取 | `creator.read(scope)` | 按需创建，不订阅 |
+| 查看已经创建好的 provider | `creator.value(scope)` | 未创建时返回 `null`；绝不触发创建 |
 
 关键结论：
 
-- `creator.watch(context)` 返回 provider 实例，例如 `CartSummary`，而不是
-  `Ref`。字段和方法直接从实例上读。
-- `Ref` 是有身份的 owner：通过同一个 ref 两次读取同一个 provider 只算 **一条**
-  边。释放 ref 会移除它的所有边，已释放的 ref 不能再次使用。
-- owner 是弱持有；provider 不会把读取方钉住。没有容器时，让 provider 存活的是
-  已挂载的 element 或被持有的 ref。
-- 页面级生命周期用 `ProviderContainer` 接管：`watch(context)` 会把 provider 槽位
-  登记到最近的容器管理器，多个容器共享时计数，最后一个容器卸载才释放；容器内部
-  通过 `watch(this)` 建立的依赖不单独计数，随对象一起释放。在 element build
-  作用域内调用 `read()` 也会登记容器，但它仍然不订阅 element；拿不到管理器时按
-  grace 倒计时释放。
-- **没有 `ProviderContainer` 时，被 watch 的对象不能自己强引用它的 reader，否则
-  永远不会释放。** 比如产物内部保存一个挂在自己槽位上的 `Ref`（或保存了持有该
-  ref 的对象），就会形成 `creator 缓存 → 槽位 → 产物 → Ref → 槽位` 的强引用环：
-  槽位里的弱边指向的 ref 被产物一直保活，`hasDependents` 永远不为空，槽位、产物
-  和 `onDispose` 都不会释放，GC 也打不破这个环。接入 `ProviderContainer` 后释放
-  由容器驱动，这个环不会再钉住槽位；仍建议 ref 由外部 owner 持有，不用时
-  `dispose()`。
-- `.ns` 只作用于它的 builder 函数体。在 builder 运行之前、外层 `build` 中的
-  `.value` 读取只是普通读取。
+- `creator.watch(context)` 返回 provider 实例，而不是 `Ref`。
+- `Ref` 是有身份的 owner：通过同一个 ref 两次读取同一个节点只算 **一条**边。
+  释放 ref 会移除所有边，已释放的 ref 不能再次使用。
+- 通知依赖表是弱引用；provider 生命周期由外层 `PageScope` 管理，而不是 watch 边。
+- `.ns` 只作用于 builder 函数体；在它之前的外层 `build` 中读取 `.value` 不订阅。
 
 ## 错误示例与正确写法
 
@@ -277,51 +243,30 @@ Widget build2(BuildContext context) {
 }
 ```
 
-### 3. provider 工厂必须用 `watch(ref)` 声明依赖，`.value` 不记录边
+### 3. Provider 必须处于 `PageScope` 之下
 
 ```dart
-// 错误：工厂里的 `.value` 只是普通读取；items 变化时 CartSummary 永远
-// 不会重建。
-final summary = InstanceCreator(
-  (ref) => CartSummary(items.value.length),
-);
-```
-
-```dart
-// 正确：watch(ref) 为这个 provider 记录重建边。
-final summary = InstanceCreator(
-  (ref) => CartSummary(items.watch(ref).length),
-);
-```
-
-### 4. 依赖应该写在工厂里，而不是 `ProviderBase` 构造函数里
-
-```dart
-// 错误：构造函数体不是建立 provider 依赖边的地方；实例会永远保留第一次的值。
-final class CartSummary extends ProviderBase {
-  CartSummary() {
-    count = items.value.length;
-  }
-  late final int count;
-
-  static final provider = InstanceCreator((ref) => CartSummary());
+// 错误：context 上方没有 PageScope。
+Widget build(BuildContext context) {
+  final summary = CartSummary.provider.watch(context);
+  return Text('${summary.count}');
 }
 ```
 
 ```dart
-// 正确：由工厂计算依赖，并通过构造函数参数传入。
-final class CartSummary extends ProviderBase {
-  CartSummary(this.count);
-  final int count;
-
-  static final provider = InstanceCreator(
-    (ref) => CartSummary(items.watch(ref).length),
-  );
-}
+// 正确：在页面/子树外包 ProviderContainer 或 PageScopeHost，或使用路由页面
+// （路由会自动包 ProviderContainer）。
+ProviderContainer(
+  child: Builder(
+    builder: (context) {
+      final summary = CartSummary.provider.watch(context);
+      return Text('${summary.count}');
+    },
+  ),
+)
 ```
 
-在 `ProviderBase` 方法中，`watch(this)` 不会重建实例，只会在实例生命周期内
-**持有** 它读取的内容：
+### 4. `ProviderBase` 内使用 `watchProvider(this)`
 
 ```dart
 final class SyncService extends ProviderBase {
@@ -332,10 +277,9 @@ final class SyncService extends ProviderBase {
   late final Ref _changes;
 
   void start() {
-    // 只要 SyncService 活着就持有 auth；SyncService 本身不会重建。
-    auth.watch(this);
-    // 响应 token 变化，但不重建 SyncService。
-    token.watch(_changes);
+    // 在该实例所属的 PageScope 中读取另一个 provider。
+    final auth = AuthService.provider.watchProvider(this);
+    auth.token.watch(_changes);
   }
 
   void _onTokenChanged() => debugPrint('token changed');
@@ -381,14 +325,14 @@ Widget build(BuildContext context) {
 // 错误：每次 build 都新建 Ref；旧 ref 保留着边，而且永远不会被释放。
 Widget build(BuildContext context) {
   final ref = Ref();
-  return Text('${count.watch(ref)}');
+  return Text('${count.watchRef(ref)}');
 }
 ```
 
 ```dart
 // 正确：使用 watch(context)，或者让 `.ns` 管理 ref。
 Widget build(BuildContext context) {
-  return ((context, ref) => Text('${count.watch(ref)}')).ns;
+  return ((context, ref) => Text('${count.watchRef(ref)}')).ns;
 }
 ```
 
@@ -400,7 +344,7 @@ class PageState extends State<Page> {
   @override
   void initState() {
     super.initState();
-    CartSummary.provider.watch(ref);
+    count.watchRef(ref);
   }
 }
 ```
@@ -413,7 +357,7 @@ class PageState extends State<Page> {
   @override
   void initState() {
     super.initState();
-    CartSummary.provider.watch(ref);
+    count.watchRef(ref);
   }
 
   @override
@@ -426,34 +370,29 @@ class PageState extends State<Page> {
 
 由 `.ns` 管理的 ref 由对应 element 创建和释放，不要自己释放它。
 
-### 7. 不要传入临时的 owner，也不要 watch 临时创建的节点
+### 7. 在 `build` 之外保留被 watch 的节点
 
 ```dart
-// 错误：`count.watch(owner)` 中的 `owner` 是读取方，不是被 watch 的值。
-// 临时创建的 Object 没有外部引用，也没有重建语义：它被弱持有，通知不到
-// 任何人，而且随时会被回收。
-count.watch(Object());
-
 // 错误：被 watch 的节点本身是内联创建的，没有任何地方持有它。每次 build
 // 都会创建一个带全新状态的新节点，它上面的变化不会传给任何人。
 Widget build(BuildContext context) => Text('${(0.val).watch(context)}');
 ```
 
 ```dart
-// 正确：在 build 之外保留节点，并使用有意义的 owner。
+// 正确：在 build 之外保留节点，并通过 context 或 ref 读取它。
 final count = 0.val;
 
 void initState() {
   super.initState();
-  count.watch(context); // 或者持有一个 Ref / ChangeNotifier 并用它来 watch
+  count.watch(context); // 或者持有 Ref / ChangeNotifier，使用 watchRef/watchNotifier
 }
 ```
 
 ```dart
-// 正确：使用 element（context）、Ref、已挂载的节点或 ChangeNotifier
-// 作为 owner，并在需要这条边的时间内保持 owner 存活。
+// 正确：element（context）、Ref、已挂载节点或 ChangeNotifier 都可以作为读取方，
+// 并在需要这条边的时间内保持存活。
 final ref = Ref(onChanged: () => debugPrint('changed'));
-count.watch(ref);
+count.watchRef(ref);
 // ...
 ref.dispose();
 ```
@@ -464,7 +403,7 @@ ref.dispose();
 // 错误：每次 build 都新建 NotifierRef —— 它永远不会被释放，依赖边也会被
 // 反复重建。
 Widget build(BuildContext context) {
-  final total = ((Ref ref) => price.watch(ref) * qty.watch(ref)).val;
+  final total = ((Ref ref) => price.watchRef(ref) * qty.watchRef(ref)).val;
   return Text('${total.watch(context)}');
 }
 ```
@@ -472,83 +411,58 @@ Widget build(BuildContext context) {
 ```dart
 // 正确：派生节点只声明一次；只有当它被某个生命周期会结束的对象持有时
 // 才需要释放它。
-late final total = ((Ref ref) => price.watch(ref) * qty.watch(ref)).val;
+late final total = ((Ref ref) => price.watchRef(ref) * qty.watchRef(ref)).val;
 
 Widget build(BuildContext context) {
   return Text('${total.watch(context)}');
 }
 ```
 
-### 9. owner 生命周期：`watch(context)` 与 `read()`
+### 9. PageScope 管理 provider 生命周期
 
 ```dart
-// 错误：页面需要持续更新，却使用了一次性读取。
-final summary = CartSummary.provider.read();
+// 错误：widget 需要更新，却做了一次性读取。
+final summary = CartSummary.provider.read(scope);
 ```
 
 ```dart
-// 正确：展示变化数据的 widget 应该 watch 它。
+// 正确：页面作用域下的 widget 使用 watch(context)。
 final summary = CartSummary.provider.watch(context);
 ```
 
-除非有东西持续 watch，否则 provider 并不是全局单例。页面级 provider 的生命周期
-和 watch 它的 element 一样长；如果状态需要比 widget 活得更久，就让它被生命周期
-更长的 owner 持续 watch（例如被多个路由读取的节点，或应用级 element）。需要由
-页面统一接管实例释放时，在页面顶部包一层 `ProviderContainer`，其中的
-`watch(context)` 会登记到容器；多个容器共享同一实例时等最后一个容器卸载再释放。
-每个 `.ns` element 也自带 `ContainerManager`，在其 builder 或子树里通过
-context watch 的 provider 会挂到该 manager 上，`.ns` 卸载时一并释放。
+页面级实例随其 `PageScope` 存在，直到作用域释放才调用 `onDispose()`。需要跨页面
+共享时使用 `PageInstanceCreator.shared(...)`：每个读取它的页面作用域持有租约，
+最后一个释放时销毁共享实例。
 
-### 10. 不要让被 watch 的对象强引用自己的 reader（旧路径限制）
+### 10. Ref 的生命周期
 
-```dart
-// 没有 ProviderContainer 时的危险写法：产物自己保存了挂在自己槽位上的 Ref。
-// creator 缓存 → 槽位 → 产物 → Ref → 槽位 形成强引用环：
-// 槽位永远有依赖，产物和 onDispose 永远不会被释放，GC 也回收不了。
-final class Node extends ProviderBase {
-  ...
-}
-```
-
-```dart
-// 正确：Ref 由外部 owner 持有，在不再需要时 dispose()；
-// 页面级的 provider 则放进 ProviderContainer，由容器计数决定释放时机。
-final ref = Ref();
-provider.watch(ref);
-// ...
-ref.dispose();
-```
-
-槽位只在依赖归零时关闭，而依赖表本身是弱引用；一旦被 watch 的产物强持有挂在
-自己槽位上的那个 `Ref`，弱边指向的对象就变成了永远可达，槽位再也不会关闭。
-接入 `ProviderContainer` 后释放由容器管理器驱动，这个环不会再卡住槽位，但
-ref 的寿命仍应由外部 owner 决定，不要把它藏进被 watch 的对象里。
+自己创建的 `Ref` 由自己 `dispose()`；`.ns` 创建的 ref 由 element 释放。释放 ref
+会移除它持有的边。长期存在的 ref 应由外部对象持有，并在对象销毁时释放。
 
 ## Provider 细节
 
 ```dart
-final user = InstanceCreatorParams<UserController, String>(
-  (ref) => UserController(ref.params),
+final user = PageInstanceCreatorParams<UserController, String>(
+  (params) => UserController(params),
 );
 
-user.watch(context, '42');                    // 变化时重建，缓存 key 为 ('42')
-user.watch(ref, '42', group: 'editor');       // 独立的缓存条目
-user.watch(context, '42', key: 'shared');     // `key` 覆盖 key 中的 `params`
-user.read('42');                              // 一次性读取，不建立边
-user.value('42');                             // 查看，未创建时返回 null
-user.refresh('42');                           // 重建当前存活实例一次
-InstanceManager.refresh();                    // 重建所有存活实例
+user.watch(context, '42');                    // 当前页面作用域，key 为 ('42')
+user.watch(context, '42', group: 'editor');   // 独立缓存条目
+user.watch(context, '42', key: 'shared');     // `key` 覆盖 `params`
+user.read(scope, '42');                       // 一次性读取，不建立边
+user.value(scope, '42');                      // 查看，未创建时返回 null
 ```
 
-- `InstanceCreator.withoutRef(() => Obj())`（以及带 `Params` 的变体）用于声明
-  不依赖任何东西的工厂。
-- `ProviderBase` 钩子：`onInit`、`onRefresh`、`onDispose`、`mounted`、`isClosed`；
-  把 `this` 传给 `watch`，可以获得与实例同生命周期的边。
-- 调用 `creator.value()` / `creator.read()` 时，要传入与 watch 时相同的
-  `group` / `key` / `params`。
+- `PageInstanceCreator` 的工厂不接收 `Ref`；`PageInstanceCreatorParams` 的工厂
+  接收 `params`。
+- `PageInstanceCreator.shared` / `PageInstanceCreatorParams.shared` 通过租约计数
+  跨页面作用域共享同一个实例。
+- `ProviderBase` 钩子：`onInit`、`onDispose`、`mounted`、`isClosed`；
+  `mounted` 在所属作用域存活期间为 true。
+- 调用 `creator.value(scope, ...)` / `creator.read(scope, ...)` 时，要传入与
+  watch 时相同的 `group` / `key` / `params`。
 - 失败的工厂不会被缓存；下一次读取会重试。
-- `creator.refresh()` 会重新执行工厂，并在结果变化时通知 watcher。产物是存活
-  节点的 creator 不会被重建；应该刷新节点本身。
+- `MultiNotifierRef` 按 key 创建 `NotifierRef` 多实例。
 
 ## 路由细节
 

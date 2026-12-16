@@ -2,72 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_nop/flutter_nop.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-final class Box {
-  Box(this.value);
-  final int value;
-}
-
 void main() {
-  testWidgets('provider 通过 watch(ref) 读 notifier，值变化后重建并刷新元素', (tester) async {
-    final notifier = ValueNotifier(0);
-    var created = 0;
-    final creator = InstanceCreator<Box>((ref) {
-      created++;
-      return Box(ValueListenableRef<int>(notifier).watchRef(ref));
-    });
-
-    await tester.pumpWidget(
-      Directionality(
-        textDirection: TextDirection.ltr,
-        child: Builder(
-          builder: (context) => Text('${creator.watch(context).value}'),
-        ),
-      ),
-    );
-
-    expect(find.text('0'), findsOneWidget);
-    expect(created, 1);
-
-    notifier.value = 1;
-    // Dependency rebuilds are coalesced into a microtask; the first pump
-    // drains it and the second draws the element it rebuilt.
-    await tester.pump();
-    await tester.pump();
-    expect(created, 2, reason: 'provider should rebuild');
-    expect(find.text('1'), findsOneWidget);
-
-    // Let the weak-holder grace window expire so no timer outlives the test.
-    await tester.pump(const Duration(seconds: 6));
-  });
-
-  testWidgets('watch(ref) 也刷新元素', (tester) async {
-    final notifier = ValueNotifier(0);
-    var created = 0;
-    final creator = InstanceCreator<Box>((ref) {
-      created++;
-      return Box(ValueListenableRef<int>(notifier).watchRef(ref));
-    });
-
-    await tester.pumpWidget(
-      Directionality(
-        textDirection: TextDirection.ltr,
-        child: Builder(
-          builder: (context) => Text('${creator.watch(context).value}'),
-        ),
-      ),
-    );
-
-    expect(find.text('0'), findsOneWidget);
-    expect(created, 1);
-
-    notifier.value = 1;
-    await tester.pump();
-    await tester.pump();
-    expect(find.text('1'), findsOneWidget);
-
-    await tester.pump(const Duration(seconds: 6));
-  });
-
   testWidgets('元素卸载后发布不会并发修改 childRef 的元素表', (tester) async {
     final node = ValueNotifierRef(0);
 

@@ -73,14 +73,14 @@ final scores = <String, int>{}.val.aMap; // AMap<String, int>
 
 A `NotifierRef` recomputes when the nodes it reads change. Give it a builder
 that receives its own `Ref`; `.value` inside the builder is already scoped to
-this node, and `watch(ref)` spells the edge out:
+this node, and `watchRef(ref)` spells the edge out:
 
 ```dart
 final first = 'Ada'.val;
 final last = 'Lovelace'.val;
 
 late final fullName = ((Ref ref) {
-  return '${first.watch(ref)} ${last.watch(ref)}';
+  return '${first.watchRef(ref)} ${last.watchRef(ref)}';
 }).val; // NotifierRef<String>
 ```
 
@@ -91,25 +91,20 @@ Async builders use `.val` on `Future<T> Function(Ref)` and expose
 
 ### 3. A provider
 
-A provider is a lazily created object cached by an `InstanceCreator`. Its
-factory receives the provider's own `Ref`; dependencies that should **rebuild
-the provider** are declared there with `watch(ref)`:
+A provider is a lazily created object cached by a `PageInstanceCreator` inside
+a `PageScope`. The scope owns the instance, calls `ProviderBase` hooks, and
+disposes it when the page scope is disposed:
 
 ```dart
 final items = <String>[].val.aList;
-final discount = false.val;
 
 final class CartSummary extends ProviderBase {
-  CartSummary(this.count, this.discount);
+  CartSummary(this.count);
 
   final int count;
-  final bool discount;
 
-  static final provider = InstanceCreator(
-    (ref) => CartSummary(
-      items.watch(ref).length, // recreate edge: items -> CartSummary
-      discount.watch(ref),     // recreate edge: discount -> CartSummary
-    ),
+  static final provider = PageInstanceCreator<CartSummary>(
+    () => CartSummary(items.value.length),
   );
 
   @override
@@ -118,28 +113,17 @@ final class CartSummary extends ProviderBase {
   void onDispose() => debugPrint('summary disposed');
 }
 
-Widget cartSummary() {
-  return (context, ref) {
-    final summary = CartSummary.provider.watch(ref);
-    return Text('${summary.count} items${summary.discount ? ' · sale' : ''}');
-  }.ns;
-}
-```
-
-`CartSummary.provider.watch(context)` is the shorter form when the widget has
-no ref of its own — it mounts the element itself and rebuilds it when the
-provider changes:
-
-```dart
 Widget cartSummary(BuildContext context) {
   final summary = CartSummary.provider.watch(context);
   return Text('${summary.count} items');
 }
 ```
 
-The provider is built on first `watch` and lives while at least one owner
-watches it; after the last owner leaves it is disposed at the end of the turn
-(`onDispose`). There is no container and no `dispose()` call to remember.
+`ProviderContainer` (or a router page, which wraps its route in one) provides
+the nearest `PageScope`. Use `PageInstanceCreator.shared(...)` when one instance
+must be shared across pages: each reading page scope holds a lease and the
+instance is disposed when the last one exits. `ProviderBase` methods can read a
+dependency in the same scope with `Other.provider.watchProvider(this)`.
 
 ### 4. Router
 
@@ -174,38 +158,37 @@ errors, restoration, web history and custom pages.
 Reading state has two forms:
 
 - **`value` on a node** subscribes only inside a read scope. The only scope is
-  an element build pushed by `.ns` (or a derived/provider builder). Anywhere
-  else — a plain `State.build`, an event handler, a test — `.value` is just a
-  read and subscribes nothing.
-- **`watch(owner)`** is the explicit form everywhere. `watch` returns the
-  **value** (for a node) or the **instance** (for a provider), not a handle.
-  `owner` names the reader:
-  - a `BuildContext` mounts that element (`watch(context)`),
-  - a `Ref` mounts the ref itself (`watch(ref)`),
-  - inside a `ProviderBase`, `this` is the owner: `watch(this)` holds what the
-    method reads for the instance's lifetime.
+  an element build pushed by `.ns` (or a derived node builder). Anywhere else —
+  a plain `State.build`, an event handler, a test — `.value` is just a read and
+  subscribes nothing.
+- **`watch`** is the explicit form everywhere. `watch` returns the **value** (for
+  a node) or the **instance** (for a provider), not a handle. The reader is
+  named by the method:
+  - `node.watch(context)` mounts that element,
+  - `node.watchRef(ref)` mounts the ref itself,
+  - `Other.provider.watchProvider(this)` reads in the current provider's page
+    scope,
+  - `creator.watch(context)` / `creator.read(scope)` reads a provider from a
+    page scope.
 
 | Where the read happens | Write this | What changes |
 | --- | --- | --- |
-| inside `.ns` builder (`() => ... .ns`, `(context) => ... .ns`, `(context, ref) => ... .ns`) | `node.value`, `provider.watch(context)` | the `.ns` element rebuilds |
-| plain `StatelessWidget` / `State.build` | `node.watch(context)`, `provider.watch(context)` | that element rebuilds (works with or without `.ns`) |
-| `.ns` builder that also needs a `Ref` for providers | `(context, ref) => ... provider.watch(ref)` | the `.ns` element rebuilds |
-| provider factory (`InstanceCreator` / `InstanceCreatorParams`) | `other.watch(ref)`, `node.watch(ref)` | the provider is rebuilt when the source changes |
-| derived node builder (`NotifierRef` / `NotifierRefAsync`) | `node.value` or `node.watch(ref)` | the derived node recomputes |
-| `ProviderBase` method that needs to **hold** a provider | `other.watch(this)` | the edge lives as long as the instance; the instance is **not** rebuilt |
-| `ProviderBase` method that needs to **react** | own `Ref(onChanged: ...)`, dispose in `onDispose()` | callback on change; not a rebuild |
-| event handler / one-shot read, no edge | `creator.read()` | builds on demand, no subscription |
-| peek an already built provider | `creator.value()` | `null` if not built; never builds |
+| inside `.ns` builder | `node.value`, `node.watch(context)` | the `.ns` element rebuilds |
+| plain `StatelessWidget` / `State.build` | `node.watch(context)` | that element rebuilds |
+| `.ns` builder that also needs a `Ref` | `node.watchRef(ref)` | the `.ns` element rebuilds |
+| derived node builder (`NotifierRef` / `NotifierRefAsync`) | `node.watchRef(ref)` | the derived node recomputes |
+| inside a `ProviderBase` method | `Other.provider.watchProvider(this)` | reads/creates in the owner's `PageScope` |
+| event handler / one-shot read | `creator.read(scope)` | builds on demand, no subscription |
+| peek an already built provider | `creator.value(scope)` | `null` if not built; never builds |
 
 Key consequences:
 
-- `creator.watch(context)` returns the provider instance, e.g.
-  `CartSummary`, not a `Ref`. Read its fields/methods from it.
-- A `Ref` is an owner with identity: reading the same provider twice through
-  one ref is **one** edge. Disposing the ref drops all of its edges, and a
-  disposed ref cannot be reused.
-- Owners are held weakly; a provider never pins a reader. A mounted element
-  or kept ref is what keeps a provider alive.
+- `creator.watch(context)` returns the provider instance, not a `Ref`.
+- A `Ref` is an owner with identity: reading the same node twice through one ref
+  is **one** edge. Disposing the ref drops all of its edges, and a disposed ref
+  cannot be reused.
+- Owners are held weakly for notification; provider lifetime is owned by the
+  enclosing `PageScope`, not by the watch edge.
 - `.ns` scopes only its builder body. A `.value` read in the outer `build`
   before the builder runs is a plain read.
 
@@ -271,52 +254,30 @@ Widget build2(BuildContext context) {
 }
 ```
 
-### 3. A provider factory must declare `watch(ref)`, `.value` records no edge
+### 3. Providers belong to a `PageScope`
 
 ```dart
-// WRONG: `.value` is a plain read in the factory; CartSummary is never
-// rebuilt when items changes.
-final summary = InstanceCreator(
-  (ref) => CartSummary(items.value.length),
-);
-```
-
-```dart
-// RIGHT: watch(ref) records the recreate edge for this provider.
-final summary = InstanceCreator(
-  (ref) => CartSummary(items.watch(ref).length),
-);
-```
-
-### 4. Dependencies belong in the factory, not in a `ProviderBase` constructor
-
-```dart
-// WRONG: the constructor body is not where provider edges come from; the
-// instance keeps the first value forever.
-final class CartSummary extends ProviderBase {
-  CartSummary() {
-    count = items.value.length;
-  }
-  late final int count;
-
-  static final provider = InstanceCreator((ref) => CartSummary());
+// WRONG: watch(context) has no PageScope above it.
+Widget build(BuildContext context) {
+  final summary = CartSummary.provider.watch(context);
+  return Text('${summary.count}');
 }
 ```
 
 ```dart
-// RIGHT: take the computed dependency as a constructor argument from the factory.
-final class CartSummary extends ProviderBase {
-  CartSummary(this.count);
-  final int count;
-
-  static final provider = InstanceCreator(
-    (ref) => CartSummary(items.watch(ref).length),
-  );
-}
+// RIGHT: wrap the page/subtree in a ProviderContainer or PageScopeHost, or use
+// a router page (routes are wrapped automatically).
+ProviderContainer(
+  child: Builder(
+    builder: (context) {
+      final summary = CartSummary.provider.watch(context);
+      return Text('${summary.count}');
+    },
+  ),
+)
 ```
 
-Inside a `ProviderBase` method, `watch(this)` does not rebuild the
-instance — it only **holds** what it reads for the lifetime of the instance:
+### 4. Inside a `ProviderBase`, use `watchProvider(this)`
 
 ```dart
 final class SyncService extends ProviderBase {
@@ -327,10 +288,9 @@ final class SyncService extends ProviderBase {
   late final Ref _changes;
 
   void start() {
-    // Hold auth for as long as SyncService lives; SyncService itself is not rebuilt.
-    auth.watch(this);
-    // React to token changes without rebuilding SyncService.
-    token.watch(_changes);
+    // Read another provider in this owner's PageScope.
+    final auth = AuthService.provider.watchProvider(this);
+    auth.token.watch(_changes);
   }
 
   void _onTokenChanged() => debugPrint('token changed');
@@ -376,14 +336,14 @@ use `value()` only to inspect an instance that may already exist.
 // WRONG: a new Ref every build; old refs keep their edges and are never disposed.
 Widget build(BuildContext context) {
   final ref = Ref();
-  return Text('${count.watch(ref)}');
+  return Text('${count.watchRef(ref)}');
 }
 ```
 
 ```dart
 // RIGHT: use watch(context), or let `.ns` own the ref.
 Widget build(BuildContext context) {
-  return ((context, ref) => Text('${count.watch(ref)}')).ns;
+  return ((context, ref) => Text('${count.watchRef(ref)}')).ns;
 }
 ```
 
@@ -395,7 +355,7 @@ class PageState extends State<Page> {
   @override
   void initState() {
     super.initState();
-    CartSummary.provider.watch(ref);
+    count.watchRef(ref);
   }
 }
 ```
@@ -408,7 +368,7 @@ class PageState extends State<Page> {
   @override
   void initState() {
     super.initState();
-    CartSummary.provider.watch(ref);
+    count.watchRef(ref);
   }
 
   @override
@@ -422,34 +382,29 @@ class PageState extends State<Page> {
 A ref owned by `.ns` is created and disposed by that element — do not dispose
 it yourself.
 
-### 7. Do not pass a throwaway owner or watch a throwaway node
+### 7. Keep a watched node alive outside `build`
 
 ```dart
-// WRONG: `owner` in `count.watch(owner)` is the reader, not the watched value.
-// A temporary Object has no external reference and no rebuild meaning: it is
-// held weakly, notified nobody, and is collectable right away.
-count.watch(Object());
-
 // WRONG: the watched node itself is created inline and kept nowhere. Every
 // build makes a fresh node with fresh state; changes to it reach nobody.
 Widget build(BuildContext context) => Text('${(0.val).watch(context)}');
 ```
 
 ```dart
-// RIGHT: keep the node alive outside build, and use an owner with meaning.
+// RIGHT: keep the node alive outside build, and watch it with a context or ref.
 final count = 0.val;
 
 void initState() {
   super.initState();
-  count.watch(context); // or keep a Ref / ChangeNotifier and watch that
+  count.watch(context); // or keep a Ref / ChangeNotifier and call watchRef/watchNotifier
 }
 ```
 
 ```dart
-// RIGHT: use an element (context), a Ref, a mounted node, or a ChangeNotifier
-// as owner, and keep that owner alive for as long as the edge is needed.
+// RIGHT: an element (context), Ref, mounted node, or ChangeNotifier can be a
+// reader, and must stay alive for as long as the edge is needed.
 final ref = Ref(onChanged: () => debugPrint('changed'));
-count.watch(ref);
+count.watchRef(ref);
 // ...
 ref.dispose();
 ```
@@ -460,7 +415,7 @@ ref.dispose();
 // WRONG: a new NotifierRef on every build — it never gets disposed and its
 // edges are rebuilt over and over.
 Widget build(BuildContext context) {
-  final total = ((Ref ref) => price.watch(ref) * qty.watch(ref)).val;
+  final total = ((Ref ref) => price.watchRef(ref) * qty.watchRef(ref)).val;
   return Text('${total.watch(context)}');
 }
 ```
@@ -468,57 +423,59 @@ Widget build(BuildContext context) {
 ```dart
 // RIGHT: declare the derived node once; dispose it only if it is owned by
 // something whose lifetime ends.
-late final total = ((Ref ref) => price.watch(ref) * qty.watch(ref)).val;
+late final total = ((Ref ref) => price.watchRef(ref) * qty.watchRef(ref)).val;
 
 Widget build(BuildContext context) {
   return Text('${total.watch(context)}');
 }
 ```
 
-### 9. Owner lifetime: `watch(context)` versus `read()`
+### 9. PageScope owns provider lifetime
 
 ```dart
-// WRONG: the screen needs updates, but uses a one-shot read.
-final summary = CartSummary.provider.read();
+// WRONG: no subscription at all when the widget needs updates.
+final summary = CartSummary.provider.read(scope);
 ```
 
 ```dart
-// RIGHT: a widget that shows changing data watches it.
+// RIGHT: a widget below a page scope watches it.
 final summary = CartSummary.provider.watch(context);
 ```
 
-A provider is not a global singleton unless something keeps watching it. A
-screen's provider lives as long as the elements watching it; if state has to
-outlive the widget, keep it watched from a longer-lived owner (a node read by
-multiple routes, or an app-level element).
+Page-scoped instances live until their `PageScope` is disposed. Use
+`PageInstanceCreator.shared(...)` when an instance must be shared across pages;
+each reading page scope holds a lease and the last release calls `onDispose()`.
+
+### 10. Ref ownership
+
+A `Ref` you construct is yours to `dispose()`; refs created by `.ns` are disposed
+by the element. Disposing a ref drops its edges. Keep long-lived refs owned by an
+external object and dispose them when that object goes away.
 
 ## Providers in more detail
 
 ```dart
-final user = InstanceCreatorParams<UserController, String>(
-  (ref) => UserController(ref.params),
+final user = PageInstanceCreatorParams<UserController, String>(
+  (params) => UserController(params),
 );
 
-user.watch(context, '42');                    // rebuild on change, cache key ('42')
-user.watch(ref, '42', group: 'editor');       // separate cache entry
+user.watch(context, '42');                    // cache key ('42') in this page scope
+user.watch(context, '42', group: 'editor');   // separate cache entry
 user.watch(context, '42', key: 'shared');     // `key` overrides `params` in the key
-user.read('42');                              // one-shot read, no edge
-user.value('42');                             // peek, null before built
-user.refresh('42');                           // rebuild the live instance once
-InstanceManager.refresh();                    // rebuild every live instance
+user.read(scope, '42');                       // one-shot read, no edge
+user.value(scope, '42');                      // peek, null before built
 ```
 
-- `InstanceCreator.withoutRef(() => Obj())` (and the `Params` variant) is for
-  factories that declare no dependencies.
-- `ProviderBase` hooks: `onInit`, `onRefresh`, `onDispose`, `mounted`,
-  `isClosed`; pass `this` to `watch` for an edge that lives as long as the
-  instance.
-- Read `creator.value()`/`creator.read()` with the same `group`/`key`/`params`
-  you watched with.
+- `PageInstanceCreator` factories take no `Ref`; `PageInstanceCreatorParams`
+  factories receive `params`.
+- `PageInstanceCreator.shared` / `PageInstanceCreatorParams.shared` share one
+  instance across page scopes with lease counting.
+- `ProviderBase` hooks: `onInit`, `onDispose`, `mounted`, `isClosed`.
+  `mounted` is true while the owning scope is alive.
+- Read `creator.value(scope, ...)` / `creator.read(scope, ...)` with the same
+  `group` / `key` / `params` you watched with.
 - A failed factory is not cached; the next read retries.
-- `creator.refresh()` runs the factory again and notifies watchers when the
-  result changed. A creator whose product is a live node is never rebuilt;
-  refresh the node itself.
+- `MultiNotifierRef` creates keyed `NotifierRef` instances.
 
 ## Router in more detail
 

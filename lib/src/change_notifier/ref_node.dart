@@ -8,17 +8,17 @@ part of 'notifier_scope.dart';
 /// [RefListenableMixin.mount] drops a node that reads itself, and
 /// [handleInvalidated] is the single thing an upstream change does.
 ///
-/// Concrete nodes differ only below this line: a provider puts a slot on it,
-/// a notifier puts a value on it.
+/// Concrete nodes differ only below this line: a notifier puts a value on it,
+/// a computed node recomputes it, and a keyed node carries its own params.
 mixin RefNodeMixin<R extends Ref> on RefListenableMixin {
-  /// The ref this node reads through. Typed per node, because a
-  /// `_ProviderInstance` hands the factory a `RefParams`.
+  /// The ref this node reads through. Typed per node, because a keyed node
+  /// hands its builder a `RefParams`.
   R createChildRef();
 
   late final R childRef = createChildRef();
 
-  /// A node this one read has changed. The slot layer rebuilds itself here; a
-  /// notifier layer overrides it to schedule a recompute.
+  /// A node this one read has changed. A notifier layer overrides it to
+  /// schedule a recompute.
   void handleInvalidated() => markNeedsRecreate();
 
   /// Pushes the node's output out again, with nothing upstream having changed.

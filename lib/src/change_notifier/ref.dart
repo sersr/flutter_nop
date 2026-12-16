@@ -94,11 +94,8 @@ final class Ref with ChangeNotifier {
 ///
 /// A scope is pushed for the duration of one element build and popped when it
 /// returns. `.value` inside that window subscribes the element's own ref, the
-/// way `watchRef(ref)` would, and attaches provider slots to the nearest
-/// [ProviderContainer]'s manager. It is deliberately the only scope: a factory
-/// or a node builder creates objects and runs their constructors, so a read
-/// there would belong to whatever object happens to be constructed, not to the
-/// provider; those places declare their edges explicitly with `watchRef(ref)`.
+/// way `watchRef(ref)` would. It is deliberately the only scope: code outside
+/// an element build declares its edges explicitly with `watchRef(ref)`.
 ///
 /// Everything is a stack of plain objects on purpose: no zone, so an exception
 /// or an early return cannot leave a reader behind as long as the pusher pops
@@ -153,11 +150,9 @@ mixin RefListenableMixin {
   /// Subscribes the element that is building right now, so a plain `.value` in
   /// a widget build behaves like `watchRef(ref)`.
   ///
-  /// An element build is the only place a read scope is pushed. A provider
-  /// factory and a node builder create objects and run their constructors, so
-  /// a read there would be recorded against the provider that happens to be
-  /// building rather than the object being constructed; both of them receive a
-  /// ref and declare their edges with `watchRef(ref)` instead.
+  /// An element build is the only place a read scope is pushed. Code outside a
+  /// build reads without subscribing; declare edges explicitly with
+  /// `watchRef(ref)` there.
   ///
   /// Outside an element build ([_currentContext] is null) it does nothing: a
   /// top-level read stays inert. Skipped entirely while [autoHoldEnabledGlobal]
@@ -167,32 +162,18 @@ mixin RefListenableMixin {
     final context = _currentContext;
     if (context == null) return;
     if (context is NotifyScopeElementMixin) {
-      attachContainer(context);
       _watchRef(context.ownRef);
     } else {
       _watchContext(context);
     }
   }
 
-  /// Hook for provider slots: a read inside an element build attaches to the
-  /// nearest container scope. Nodes have no container lifetime and ignore it.
-  void attachContainer(BuildContext context) {}
-
-  /// `true` while the object is kept alive by a container manager.
-  ///
-  /// Only container-managed provider slots use it; nodes and legacy unmanaged
-  /// slots keep the dependent-driven lifecycle.
-  bool get isContainerManaged => false;
-
   /// `true` while at least one owner is registered.
   bool get hasDependents => _weakRefs.isNotEmpty;
 
   bool get hasNoDependents => _weakRefs.isEmpty;
 
-  void _watchContext(BuildContext context) {
-    attachContainer(context);
-    _mount(context);
-  }
+  void _watchContext(BuildContext context) => _mount(context);
 
   void _watchRef(Ref ref) => ref.dependOn(this);
 
@@ -200,19 +181,16 @@ mixin RefListenableMixin {
 
   void _watchNode(RefNodeMixin<Ref> node) => _mount(node);
 
-  void _watchProvider(ProviderBase owner) => _mount(owner);
-
-  /// Registers [reader] as reading this provider.
+  /// Registers [reader] as reading this node.
   ///
-  /// [reader] is a typed owner: an element context, a ref, a notifier, a node,
-  /// or a [ProviderBase] instance. The edge is keyed by the reader's identity,
-  /// so one reader watching this provider twice is one register and one
-  /// [_unmount].
+  /// [reader] is a typed owner: an element context, a ref, a notifier, or a
+  /// node. The edge is keyed by the reader's identity, so one reader watching
+  /// this node twice is one register and one [_unmount].
   void _mount(Object reader) {
     if (isClosed) return;
 
-    // A provider reading itself would invalidate itself in a loop: the edge is
-    // pointless, and dropping it replaces the old `refIsValid` check.
+    // A node reading itself would invalidate itself in a loop: the edge is
+    // pointless.
     if (identical(reader, this)) return;
     if (!weakable(reader)) {
       // No identity to keep the edge by: it can only count as a read.
@@ -261,31 +239,13 @@ mixin RefListenableMixin {
     onDependentsChanged();
   }
 
-  /// Drops every edge at once, for a provider that is being closed.
-  void _clearDependents() {
-    if (_weakRefs.isEmpty) return;
-    for (final handle in _weakRefs.values) {
-      _finalizer.detach(handle);
-    }
-    _weakRefs.clear();
-  }
-
   void markNeedsRecreate() {
-    // Nobody is registered: the cached object is stale and there is nobody to
-    // tell. The holder drops it now instead of waiting for the dispose timer,
-    // and the next read builds a fresh one — no dirty flag has to survive the
-    // gap between the two. A container-managed slot keeps its object even with
-    // no readers: its lifetime belongs to the container, not to this set.
-    if (hasNoDependents && !isContainerManaged) {
+    // Nobody is registered: there is nobody to tell. A node that keeps state
+    // reports this so it can drop or defer dropping cached work.
+    if (hasNoDependents) {
       onNoDependents();
       return;
     }
-
-    // Rebuild now and compare with the object on the slot. A factory that reads
-    // from a cache hands back the same object (or an equal one), and then
-    // nothing downstream can observe a change: stop the cascade instead of
-    // rebuilding every dependent.
-    if (recreateUnchanged()) return;
 
     // Every reader is told. One is released on its own schedule (collect,
     // dispose), so skipping it here would leave a live element on a stale
@@ -319,10 +279,6 @@ mixin RefListenableMixin {
           rebuildable.markNeedsBuild();
         case Ref ref when !ref._disposed:
           ref.invalidate();
-        case ProviderBase():
-          // A ProviderBase owner registered through `watchProvider` is a read edge
-          // only: an upstream change never rebuilds the instance.
-          break;
         // ignore: invalid_use_of_protected_member
         case ChangeNotifier notifier when notifier.hasListeners:
           // ignore: invalid_use_of_protected_member, invalid_use_of_visible_for_testing_member
@@ -333,20 +289,12 @@ mixin RefListenableMixin {
     }
   }
 
-  /// Rebuilds once and reports whether the result is the same as the object
-  /// that was on the slot. Only an instance holder can compare; everything else
-  /// keeps notifying.
-  bool recreateUnchanged() => false;
-
   void onDependentsChanged();
 
-  /// A dependency changed while no reader is registered. The holder may drop
-  /// the object right away; a factory that is still running owns the slot until
-  /// it returns.
+  /// A dependency changed while no reader is registered.
   void onNoDependents();
 
-  /// A one-shot read: nothing is registered, but it still counts as a read, so
-  /// the provider restarts its grace countdown.
+  /// A one-shot read registered nothing.
   void onTempRead();
 }
 
@@ -359,16 +307,15 @@ mixin Rebuildable {
   bool get mounted;
 }
 
-/// A ref that also carries the typed params of the factory it belongs to.
+/// A ref that also carries typed params.
 ///
-/// `InstanceCreatorParams` receives this, so a provider factory's ref holds both
-/// the edge and the params it was read with.
+/// `PageInstanceCreatorParams` and `MultiNotifierRef` pass this to their
+/// factories, so the ref holds both the edge and the params it was built with.
 final class RefParams<P> extends Ref {
   new({super.onChanged, required this.params, super.debugLabel});
 
-  /// Typed parameters of this ref. `InstanceCreatorParams` uses them as part
-  /// of the cache key, so two refs with different [params] never share an
-  /// instance.
+  /// Typed parameters of this ref. Creators use them as part of the cache key,
+  /// so two refs with different [params] never share an instance.
   final P params;
 }
 

@@ -1,44 +1,33 @@
 part of 'notifier_scope.dart';
 
-/// Base class for objects built by an [InstanceCreator].
+/// Base class for objects created and owned by a [PageInstanceCreator].
 ///
-/// A `ProviderBase` instance does not receive the factory's ref: dependencies
-/// that should rebuild the provider are declared in the factory alone. Inside
-/// the instance, reads use `this` as the owner — `other.watchProvider(this)` holds what
-/// the instance reads for as long as the instance lives, and the owning slot
-/// releases those internal dependencies when the provider is disposed — or
-/// `creator.read()` when no edge is wanted at all. An upstream change never
-/// rebuilds the instance; declare those dependencies in the factory instead,
-/// and own a `Ref(onChanged: ...)` when the instance only needs to react.
+/// The creator attaches the object to its [PageScope] and calls [onInit].
+/// [mounted] stays true until that scope is disposed; the scope clears it and
+/// calls [onDispose] when the scope releases the object.
 ///
 /// ```dart
 /// final class SettingController extends ProviderBase {
 ///   SettingController();
-///   static final provider = InstanceCreator((ref) => SettingController());
+///   static final provider = PageInstanceCreator<SettingController>(
+///     () => SettingController(),
+///   );
 /// }
 /// ```
-
 mixin class ProviderBase {
-  _InstanceSlotMixin? _slot;
+  PageScope? _pageScope;
 
-  bool get mounted => _slot != null && !_slot!._closed;
+  bool get mounted => _pageScope != null && !_pageScope!.isDisposed;
 
   bool get isClosed => !mounted;
 
   void onInit() {}
-  void onStartTimer() {}
-  void onStopTimer() {}
-
-  void onRefresh() {}
-  @pragma('vm:prefer-inline')
-  void _disposeInner() {
-    onDispose();
-  }
 
   void onDispose() {}
 }
 
-/// Base class for parameterized objects built by an [InstanceCreatorParams].
+/// Base class for parameterized objects created and owned by a
+/// [PageInstanceCreatorParams].
 ///
 /// The [params] used as the cache key are also available here, so the object
 /// can read them without receiving a [Ref].

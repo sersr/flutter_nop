@@ -55,7 +55,7 @@ class NotifyScopeElement extends ComponentElement with NotifyScopeElementMixin {
           'or Widget Function(BuildContext, Ref).',
         ),
       };
-      return ProviderContainerScope(manager: manager, child: child);
+      return child;
     } finally {
       _readers.removeLast();
     }
@@ -70,7 +70,6 @@ class NotifyScopeElement extends ComponentElement with NotifyScopeElementMixin {
 
 mixin NotifyScopeElementMixin on Element {
   late final Ref ownRef = Ref(onChanged: markNeedsBuild);
-  late final ContainerManager manager = ContainerManager();
 
   /// A rebuild re-records every edge it wants, so the previous ones go first.
   /// Without this a builder that stopped reading a provider would keep its ref
@@ -84,7 +83,6 @@ mixin NotifyScopeElementMixin on Element {
   @override
   void unmount() {
     ownRef.dispose();
-    manager.dispose();
     super.unmount();
   }
 }

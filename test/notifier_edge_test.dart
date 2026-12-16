@@ -6,61 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 /// `watchRef(ref)` names the reader itself, and a derived node is only as alive as
 /// the refs it was read through.
 /// 一个活到整个文件的读者：边挂在 ref 上，ref 没人持有边就没了。
-final _reader = Ref();
-Ref reader() => _reader;
-
 void main() {
-  test('工厂里 watchRef(ref) 建边，裸 .value 不建边', () async {
-    final trigger = ValueNotifierRef(0);
-    var created = 0;
-    final creator = InstanceCreator<int>((ref) {
-      created++;
-      return trigger.watchRef(ref);
-    });
-
-    final ref = reader();
-    expect(creator.watchRef(ref), 0);
-    expect(created, 1);
-
-    trigger.value = 1;
-    await Future<void>.delayed(Duration.zero);
-    expect(created, 2, reason: '`watchRef(ref)` inside a factory subscribes');
-    expect(creator.watchRef(reader()), 1);
-  });
-
-  test('工厂里裸 .value 不建边', () {
-    final trigger = ValueNotifierRef(0);
-    var created = 0;
-    final creator = InstanceCreator<int>((ref) {
-      created++;
-      return trigger.value;
-    });
-
-    expect(creator.watchRef(reader()), 0);
-    expect(created, 1);
-
-    trigger.value = 1;
-    expect(created, 1, reason: 'a bare `.value` in a factory declares nothing');
-    expect(creator.watchRef(reader()), 0);
-  });
-
-  test('watchRef(ref) 建边，依赖变更重建', () async {
-    final trigger = ValueNotifierRef(0);
-    var created = 0;
-    final creator = InstanceCreator<int>((ref) {
-      created++;
-      return trigger.watchRef(ref);
-    });
-
-    final ref = reader();
-    expect(creator.watchRef(ref), 0);
-
-    trigger.value = 1;
-    await Future<void>.delayed(Duration.zero);
-    expect(created, 2);
-    expect(creator.watchRef(reader()), 1);
-  });
-
   test('.al 对同一个源只给一个节点', () {
     final source = ValueNotifier(0);
     expect(identical(source.al, source.al), isTrue);
