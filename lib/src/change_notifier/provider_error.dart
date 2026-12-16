@@ -9,7 +9,7 @@ part of 'notifier_scope.dart';
 /// and runs their constructors, so anything read inside it — including reads
 /// made by the objects being built — must not be recorded against the provider
 /// on its behalf. The factory receives a ref and declares its edges with
-/// `watch(ref)`.
+/// `watchRef(ref)`.
 T _runCreatorFactory<T, P>(
   CreatorMixin<T, P> creator,
   RefListenableMixin owner,

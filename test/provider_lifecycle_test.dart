@@ -71,8 +71,8 @@ void main() {
       final box = newBox();
       final ref = Ref();
 
-      final a = box.watch(ref);
-      final b = box.watch(ref);
+      final a = box.watchRef(ref);
+      final b = box.watchRef(ref);
       expect(identical(a, b), isTrue);
       expect(created, hasLength(1));
 
@@ -84,12 +84,12 @@ void main() {
     fakeAsync((async) {
       final box = newBox();
       final ref = Ref();
-      final a = box.watch(ref);
+      final a = box.watchRef(ref);
 
       async.elapse(const Duration(seconds: 6));
       expect(disposed, isEmpty);
 
-      final b = box.watch(ref);
+      final b = box.watchRef(ref);
       expect(identical(a, b), isTrue);
       expect(created, hasLength(1));
 
@@ -101,11 +101,11 @@ void main() {
     fakeAsync((async) {
       final box = newBox();
       final first = Ref();
-      final a = box.watch(first);
+      final a = box.watchRef(first);
       async.elapse(const Duration(seconds: 6));
 
       final second = Ref();
-      final b = box.watch(second);
+      final b = box.watchRef(second);
       expect(identical(a, b), isTrue);
       expect(created, hasLength(1));
 
@@ -128,7 +128,7 @@ void main() {
     fakeAsync((async) {
       final box = newBox();
       final reader = Ref();
-      final a = box.watch(reader);
+      final a = box.watchRef(reader);
 
       final b = box.read();
       expect(identical(a, b), isTrue);
@@ -146,13 +146,13 @@ void main() {
     fakeAsync((async) {
       final box = newBox();
       final ref = Ref();
-      final a = box.watch(ref);
+      final a = box.watchRef(ref);
 
       ref.dispose();
       async.elapse(const Duration(seconds: 6));
       expect(disposed, [a]);
 
-      final b = box.watch(ref);
+      final b = box.watchRef(ref);
       expect(identical(a, b), isFalse);
       expect(created, hasLength(2));
     });

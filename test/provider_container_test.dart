@@ -11,6 +11,24 @@ final class Payload extends ProviderBase {
   void onDispose() => disposed.add(this);
 }
 
+final class Holder extends ProviderBase {
+  Holder(this.boxCreator, {this.watchBox = true}) {
+    if (watchBox) boxCreator.watchProvider(this);
+  }
+
+  final InstanceCreator<Payload> boxCreator;
+  final bool watchBox;
+}
+
+final class _ScopeProbe with ContainerManagedMixin {
+  var disposed = false;
+
+  @override
+  void onLastManagerRemoved() {
+    disposed = true;
+  }
+}
+
 Widget _wrap(Widget child) {
   return Directionality(textDirection: TextDirection.ltr, child: child);
 }
@@ -100,7 +118,7 @@ void main() {
   });
 
   testWidgets(
-    'mutual watch(this) between providers is released by the container',
+    'mutual watchProvider(this) between providers is released by the container',
     (tester) async {
       final disposed = <Payload>[];
       final aCreator = InstanceCreator<Payload>((ref) => Payload(1, disposed));
@@ -112,10 +130,10 @@ void main() {
             child: Builder(
               builder: (context) {
                 final a = aCreator.watch(context);
-                final b = bCreator.watch(a);
-                // b watches a back through watch(this): the cycle must not pin
+                final b = bCreator.watchProvider(a);
+                // b watches a back through watchProvider(this): the cycle must not pin
                 // either provider once the container is gone.
-                aCreator.watch(b);
+                aCreator.watchProvider(b);
                 return Text('${a.id}-${b.id}');
               },
             ),
@@ -134,7 +152,7 @@ void main() {
   );
 
   testWidgets(
-    'a provider reading another through watch(this) shares container ownership',
+    'a provider reading another through watchProvider(this) releases it on unmount',
     (tester) async {
       final disposed = <Payload>[];
       final aCreator = InstanceCreator<Payload>((ref) => Payload(1, disposed));
@@ -146,7 +164,7 @@ void main() {
             child: Builder(
               builder: (context) {
                 final a = aCreator.watch(context);
-                final b = bCreator.watch(a);
+                final b = bCreator.watchProvider(a);
                 return Text('${a.id}-${b.id}');
               },
             ),
@@ -161,6 +179,100 @@ void main() {
       expect(disposed.map((p) => p.id).toSet(), {1, 2});
       expect(aCreator.value(), isNull);
       expect(bCreator.value(), isNull);
+    },
+  );
+
+  testWidgets(
+    'watchProvider(this) dependencies sync to the owner container',
+    (tester) async {
+      final disposed = <Payload>[];
+      final boxCreator = InstanceCreator<Payload>(
+        (ref) => Payload(1, disposed),
+      );
+      final holderCreator = InstanceCreator<Holder>(
+        (ref) => Holder(boxCreator),
+      );
+
+      Widget page({required bool first, required bool second}) {
+        return _wrap(
+          Column(
+            children: [
+              if (first)
+                ProviderContainer(
+                  key: const ValueKey('holder-scope'),
+                  child: Builder(
+                    builder: (context) =>
+                        Text('${holderCreator.watch(context)}'),
+                  ),
+                ),
+              if (second)
+                ProviderContainer(
+                  key: const ValueKey('box-scope'),
+                  child: Builder(
+                    builder: (context) =>
+                        Text('${boxCreator.watch(context).id}'),
+                  ),
+                ),
+            ],
+          ),
+        );
+      }
+
+      await tester.pumpWidget(page(first: true, second: true));
+      expect(disposed, isEmpty);
+
+      // The holder's container closes the holder; the box stays owned by its own
+      // remaining container.
+      await tester.pumpWidget(page(first: false, second: true));
+      expect(disposed, isEmpty);
+      expect(holderCreator.value(), isNull);
+      expect(boxCreator.value(), isNotNull);
+
+      await tester.pumpWidget(const SizedBox());
+      expect(disposed.length, 1);
+      expect(boxCreator.value(), isNull);
+      expect(holderCreator.value(), isNull);
+    },
+  );
+
+  testWidgets(
+    'watchProvider(this) dependencies follow the container scope',
+    (tester) async {
+      final disposed = <Payload>[];
+      final boxCreator = InstanceCreator<Payload>(
+        (ref) => Payload(1, disposed),
+      );
+      var watchBox = true;
+      final holderCreator = InstanceCreator<Holder>(
+        (ref) => Holder(boxCreator, watchBox: watchBox),
+      );
+
+      await tester.pumpWidget(
+        _wrap(
+          ProviderContainer(
+            child: Builder(
+              builder: (context) => Text('${holderCreator.watch(context)}'),
+            ),
+          ),
+        ),
+      );
+      expect(find.textContaining('Holder'), findsOneWidget);
+      expect(boxCreator.value(), isNotNull);
+      expect(disposed, isEmpty);
+
+      // Replacing the ProviderBase drops its read edge, while the box stays
+      // owned by the same container until the container unmounts.
+      watchBox = false;
+      holderCreator.refresh();
+      await tester.pump();
+
+      expect(disposed, isEmpty);
+      expect(boxCreator.value(), isNotNull);
+
+      await tester.pumpWidget(const SizedBox());
+      expect(disposed.length, 1);
+      expect(boxCreator.value(), isNull);
+      expect(holderCreator.value(), isNull);
     },
   );
 
@@ -211,7 +323,7 @@ void main() {
     var created = 0;
     final creator = InstanceCreator<int>((ref) {
       created++;
-      return source.watch(ref);
+      return source.watchRef(ref);
     });
 
     await tester.pumpWidget(
@@ -301,5 +413,26 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     expect(disposed.length, 1);
     expect(creator.value(), isNull);
+  });
+
+  test('later owner keeps earlier owned slot alive during manager disposal', () {
+    final first = ContainerManager();
+    final second = ContainerManager();
+    final earlier = _ScopeProbe();
+    final laterOwner = _ScopeProbe();
+
+    earlier.attachManager(first);
+    laterOwner.attachManager(first);
+    laterOwner.attachOwned(earlier);
+    laterOwner.attachManager(second);
+    earlier.detachManager(second);
+
+    first.dispose();
+    expect(earlier.disposed, isFalse);
+    expect(laterOwner.disposed, isFalse);
+
+    second.dispose();
+    expect(earlier.disposed, isTrue);
+    expect(laterOwner.disposed, isTrue);
   });
 }

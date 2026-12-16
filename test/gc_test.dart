@@ -22,7 +22,7 @@ Future<bool> gcUntil(bool Function() done, {int rounds = 300}) async {
 
 /// 一个读到 [source] 的读者，返回后 owner 和 ref 都没有任何强引用了。
 void readOnce(ValueNotifierRef<int> source) {
-  source.watch(Ref());
+  source.watchRef(Ref());
 }
 
 /// 一个必然失败的 [NotifierRefAsync]，返回时重试定时器已经 armed。
@@ -52,7 +52,7 @@ void main() {
   test('读者还活着时，依赖条目不会提前消失', () async {
     final source = ValueNotifierRef(0);
     final reader = Ref();
-    source.watch(reader);
+    source.watchRef(reader);
     expect(source.hasDependents, isTrue);
 
     await gcUntil(() => !source.hasDependents, rounds: 60);

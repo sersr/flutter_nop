@@ -58,6 +58,19 @@ class CreatorMixin<T, P> {
     }
   }
 
+  void _syncOwnerSlot(ProviderBase owner, _Slot<T, P> slot) {
+    final ownerSlot = owner._slot ?? _buildingSlot();
+    if (ownerSlot == null) return;
+    (ownerSlot as ContainerManagedMixin).attachOwned(slot);
+  }
+
+  _InstanceSlotMixin? _buildingSlot() {
+    final stack = Zone.current[CreationFrame._key] as List<CreationFrame>?;
+    if (stack == null || stack.isEmpty) return null;
+    final provider = stack.last.provider;
+    return provider is _InstanceSlotMixin ? provider : null;
+  }
+
   Object? getError({Object? group, Object? key}) {
     return _caches[cacheKey(group, null, key)]?.error;
   }
@@ -111,7 +124,7 @@ class CreatorMixin<T, P> {
 /// final counter = InstanceCreator<Counter>((ref) => Counter());
 ///
 /// counter.watch(context); // read in a build; the element rebuilds on change
-/// counter.watch(ref);     // read through ref; its lifetime ties the instance
+/// counter.watchRef(ref);     // read through ref; its lifetime ties the instance
 /// counter.value();        // peek at what is built, null before that
 /// counter.read();         // read without an edge, never rebuilt by a change
 /// counter.refresh();      // rebuild the live instance once
@@ -152,7 +165,7 @@ final class InstanceCreator<T> extends CreatorMixin<T, void> {
   /// dependency to declare.
   ///
   /// The provider then has no recreate edge at all: a change upstream never
-  /// rebuilds it. What the instance reads later goes through `watch(this)` to
+  /// rebuilds it. What the instance reads later goes through `watchProvider(this)` to
   /// hold what it reads, or `creator.read()` when no edge is wanted.
   ///
   /// ```dart
@@ -161,15 +174,39 @@ final class InstanceCreator<T> extends CreatorMixin<T, void> {
   InstanceCreator.withoutRef(T Function() create) : super((_) => create());
 
   /// {@template nop_creator_watch}
-  /// Reads through one ref. A [BuildContext] mounts the element itself: the
-  /// instance is held for as long as that element is mounted, and a change
-  /// rebuilds it. A [Ref] is mounted as it is — the ref is the reader, and how
-  /// long it lives is how long the instance stays.
+  /// Typed read paths:
+  ///
+  /// - [watch] records a [BuildContext] as the reader and attaches the slot to
+  ///   its nearest `ProviderContainer`;
+  /// - [watchRef] records a [Ref] as the reader;
+  /// - [watchProvider] records another [ProviderBase] as the owner and adds the
+  ///   dependency slot to that owner's `_owners`;
+  /// - [watchNotifier] records a [ChangeNotifier];
+  /// - [watchNode] records a node ([RefNodeMixin]).
+  ///
+  /// Every path builds the instance when needed and returns it; arbitrary
+  /// objects are not accepted.
   /// {@endtemplate}
-  T watch(Object owner, {Object? group, Object? key}) {
-    // A [Ref] mounts itself, a [BuildContext] mounts the element: either way the
-    // read registers one reader and no ticket object.
-    return _slotFor(group, null, key).get(owner);
+  T watch(BuildContext context, {Object? group, Object? key}) {
+    return _slotFor(group, null, key)._readContext(context);
+  }
+
+  T watchRef(Ref ref, {Object? group, Object? key}) {
+    return _slotFor(group, null, key)._readRef(ref);
+  }
+
+  T watchProvider(ProviderBase owner, {Object? group, Object? key}) {
+    final slot = _slotFor(group, null, key);
+    _syncOwnerSlot(owner, slot);
+    return slot._readProvider(owner);
+  }
+
+  T watchNotifier(ChangeNotifier notifier, {Object? group, Object? key}) {
+    return _slotFor(group, null, key)._readNotifier(notifier);
+  }
+
+  T watchNode(RefNodeMixin<Ref> node, {Object? group, Object? key}) {
+    return _slotFor(group, null, key)._readNode(node);
   }
 
   /// {@template nop_creator_value}
@@ -212,7 +249,7 @@ final class InstanceCreator<T> extends CreatorMixin<T, void> {
 /// );
 ///
 /// user.watch(context, 'abc'); // read in a build; the element rebuilds on change
-/// user.watch(ref, 'abc');     // read through ref; its lifetime ties the instance
+/// user.watchRef(ref, 'abc');     // read through ref; its lifetime ties the instance
 /// user.value('abc');          // peek at what is built, null before that
 /// user.read('abc');           // read without an edge, never rebuilt by a change
 /// user.refresh('abc');        // rebuild the live instance once
@@ -233,8 +270,31 @@ final class InstanceCreatorParams<T, P extends Object>
     : super((ref) => create(ref.params));
 
   /// {@macro nop_creator_watch}
-  T watch(Object owner, P params, {Object? group, Object? key}) {
-    return _slotFor(group, params, key).get(owner);
+  T watch(BuildContext context, P params, {Object? group, Object? key}) {
+    return _slotFor(group, params, key)._readContext(context);
+  }
+
+  T watchRef(Ref ref, P params, {Object? group, Object? key}) {
+    return _slotFor(group, params, key)._readRef(ref);
+  }
+
+  T watchProvider(ProviderBase owner, P params, {Object? group, Object? key}) {
+    final slot = _slotFor(group, params, key);
+    _syncOwnerSlot(owner, slot);
+    return slot._readProvider(owner);
+  }
+
+  T watchNotifier(
+    ChangeNotifier notifier,
+    P params, {
+    Object? group,
+    Object? key,
+  }) {
+    return _slotFor(group, params, key)._readNotifier(notifier);
+  }
+
+  T watchNode(RefNodeMixin<Ref> node, P params, {Object? group, Object? key}) {
+    return _slotFor(group, params, key)._readNode(node);
   }
 
   /// {@macro nop_creator_value}

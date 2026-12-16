@@ -3,7 +3,7 @@ import 'package:flutter_nop/flutter_nop.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('mount(ref) 不该订阅当前 build 作用域', (tester) async {
+  testWidgets('watchRef(ref) 不该订阅当前 build 作用域', (tester) async {
     final src = 0.val;
     var changed = 0;
     final ref = Ref(onChanged: () => changed++);
@@ -14,7 +14,7 @@ void main() {
         textDirection: TextDirection.ltr,
         child: ((BuildContext context) {
           builds++;
-          src.watch(ref);
+          src.watchRef(ref);
           return Text('builds=$builds');
         }).ns,
       ),
@@ -26,12 +26,12 @@ void main() {
     // ignore: avoid_print
     print('changed=$changed builds=$builds');
     expect(changed, 1, reason: 'explicit ref should be invalidated');
-    expect(builds, 1, reason: 'mount(ref) 只挂 ref，不该让元素重建');
+    expect(builds, 1, reason: 'watchRef(ref) 只挂 ref，不该让元素重建');
 
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('mount(ref) 在派生节点里是否多挂一条边', (tester) async {
+  testWidgets('watchRef(ref) 在派生节点里是否多挂一条边', (tester) async {
     final src = 0.val;
     var changed = 0;
     final ref = Ref(onChanged: () => changed++);
@@ -39,7 +39,7 @@ void main() {
 
     final node = ((Ref r) {
       computes++;
-      return src.watch(ref);
+      return src.watchRef(ref);
     }).val;
 
     await tester.pumpWidget(

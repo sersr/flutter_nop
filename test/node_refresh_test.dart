@@ -7,7 +7,7 @@ void main() {
     var published = 0;
     final ref = Ref(onChanged: () => published++);
 
-    expect(v.watch(ref), 1);
+    expect(v.watchRef(ref), 1);
     v.refresh();
     expect(published, 1, reason: 'refresh 只重播，不改值');
     expect(v.value, 1);
@@ -18,12 +18,12 @@ void main() {
     var runs = 0;
     final node = ((Ref ref) {
       runs++;
-      return a.watch(ref) + 1;
+      return a.watchRef(ref) + 1;
     }).val;
 
     var published = 0;
     final ref = Ref(onChanged: () => published++);
-    expect(node.watch(ref), 2);
+    expect(node.watchRef(ref), 2);
 
     await pumpEventQueue();
     runs = 0;

@@ -14,11 +14,7 @@ final class Holder extends ProviderBase {
   Box? held;
 
   void holdBox(InstanceCreator<Box> creator) {
-    held = creator.watch(this);
-  }
-
-  void holdNode(ValueListenableRefMixin<int> node) {
-    node.watch(this);
+    held = creator.watchProvider(this);
   }
 
   @override
@@ -31,13 +27,13 @@ void main() {
     disposedHolders.clear();
   });
 
-  test('watch(this) holds a provider for the instance lifetime', () {
+  test('watchProvider(this) holds a provider for the instance lifetime', () {
     fakeAsync((async) {
       final boxCreator = InstanceCreator<Box>((ref) => Box());
       final holderCreator = InstanceCreator<Holder>((ref) => Holder());
       final reader = Ref();
 
-      final holder = holderCreator.watch(reader);
+      final holder = holderCreator.watchRef(reader);
       holder.holdBox(boxCreator);
       final box = boxCreator.value();
       expect(box, isNotNull);
@@ -55,26 +51,4 @@ void main() {
     });
   });
 
-  test('watch(this) on a node does not rebuild the instance', () {
-    fakeAsync((async) {
-      final node = ValueNotifierRef(0);
-      final holderCreator = InstanceCreator<Holder>((ref) => Holder());
-      final reader = Ref();
-
-      final holder = holderCreator.watch(reader);
-      holder.holdNode(node);
-      expect(node.hasDependents, isTrue);
-
-      node.value = 1;
-      expect(holder.mounted, isTrue);
-      expect(disposedHolders, isEmpty);
-
-      reader.dispose();
-      async.elapse(const Duration(seconds: 6));
-      async.flushMicrotasks();
-
-      expect(disposedHolders, [holder]);
-      expect(node.hasDependents, isFalse);
-    });
-  });
 }

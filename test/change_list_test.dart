@@ -18,7 +18,7 @@ void main() {
     final list = NotifierList<int>(notifier);
     var notifications = 0;
     final Ref ref = Ref(onChanged: () => notifications++);
-    list.watch(ref);
+    list.watchRef(ref);
 
     list.add(4);
     list.insert(0, 0);
@@ -43,7 +43,7 @@ void main() {
     final list = AList(notifier);
     var notifications = 0;
     final Ref ref = Ref(onChanged: () => notifications++);
-    list.watch(ref);
+    list.watchRef(ref);
 
     expect(list.value.remove(1), isFalse);
     list.clear();

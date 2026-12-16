@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// Every provider below reads [trigger] in its factory. That is the only
 /// dependency edge left, and it is explicit: a provider no longer receives a
-/// ref, and an instance's own `watch(this)` never rebuilds it, so the
+/// ref, and an instance's own `watchProvider(this)` never rebuilds it, so the
 /// factory is the only place a recreate edge can be declared.
 late ValueListenableRefMixin<int> trigger;
 
@@ -43,7 +43,7 @@ void main() {
   InstanceCreator<Object> newDerived() {
     return InstanceCreator<Object>((ref) {
       // The edge that makes the recreate cascade reach this provider.
-      trigger.watch(ref);
+      trigger.watchRef(ref);
       return equalByValue ? V(value) : cached;
     });
   }
@@ -61,21 +61,21 @@ void main() {
     var notified = 0;
     final ref = Ref(onChanged: () => notified++);
 
-    final first = creator.watch(ref);
+    final first = creator.watchRef(ref);
 
     trigger.value = 1;
     await settle();
     expect(notified, 0);
 
     // A read still hands out the object that was on the slot the whole time.
-    expect(identical(creator.watch(anon()), first), isTrue);
+    expect(identical(creator.watchRef(anon()), first), isTrue);
 
     // The rebuilt object differs for real: the new one has to be announced.
     cached = Object();
     trigger.value = 2;
     await settle();
     expect(notified, 1);
-    expect(identical(creator.watch(anon()), cached), isTrue);
+    expect(identical(creator.watchRef(anon()), cached), isTrue);
   });
 
   test('重建后对象相等（==）时，也不通知依赖', () async {
@@ -85,7 +85,7 @@ void main() {
     var notified = 0;
     final ref = Ref(onChanged: () => notified++);
 
-    creator.watch(ref);
+    creator.watchRef(ref);
     trigger.value = 1;
     await settle();
     expect(notified, 0);
@@ -105,21 +105,21 @@ void main() {
 
   test('ProviderBase 也重建：依赖变更换实例，旧的走 onDispose', () async {
     final creator = InstanceCreator<Tracked>((ref) {
-      trigger.watch(ref);
+      trigger.watchRef(ref);
       return Tracked();
     });
     trackedDisposed = 0;
     var notified = 0;
     final ref = Ref(onChanged: () => notified++);
 
-    final first = creator.watch(ref);
+    final first = creator.watchRef(ref);
 
     trigger.value = 1;
     await settle();
     expect(trackedDisposed, 1);
     expect(notified, 1);
 
-    final second = creator.watch(ref);
+    final second = creator.watchRef(ref);
     expect(identical(second, first), isFalse);
     expect(first.mounted, isFalse);
     expect(first.isClosed, isTrue);
@@ -128,12 +128,12 @@ void main() {
 
   test('没有读者时依赖变更立刻释放，下次读重建', () {
     final creator = InstanceCreator<Tracked>((ref) {
-      trigger.watch(ref);
+      trigger.watchRef(ref);
       return Tracked();
     });
     trackedDisposed = 0;
     final ref = Ref();
-    final first = creator.watch(ref);
+    final first = creator.watchRef(ref);
     expect(first.mounted, isTrue);
 
     // The last reader leaves: the slot only enters the grace window.
@@ -152,15 +152,15 @@ void main() {
 
   test('provider 之间通过工厂 ref 建立依赖', () async {
     final leafTrigger = ValueNotifierRef(0);
-    final leaf = InstanceCreator<int>((ref) => leafTrigger.watch(ref));
-    final derived = InstanceCreator<int>((ref) => leaf.watch(ref) * 10);
+    final leaf = InstanceCreator<int>((ref) => leafTrigger.watchRef(ref));
+    final derived = InstanceCreator<int>((ref) => leaf.watchRef(ref) * 10);
 
     final ref = anon();
-    expect(derived.watch(ref), 0);
+    expect(derived.watchRef(ref), 0);
 
     leafTrigger.value = 2;
     await settle();
-    expect(derived.watch(anon()), 20);
+    expect(derived.watchRef(anon()), 20);
   });
 
   test('带回调的读者会收到重建通知', () async {
@@ -168,7 +168,7 @@ void main() {
 
     var notified = 0;
     final ref = Ref(onChanged: () => notified++);
-    creator.watch(ref);
+    creator.watchRef(ref);
 
     // Same object: the comparison swallows the rebuild, the reader stays quiet.
     trigger.value = 1;
@@ -188,12 +188,12 @@ void main() {
     var builds = 0;
     final creator = InstanceCreator<int>((ref) {
       builds++;
-      return a.watch(ref) + b.watch(ref);
+      return a.watchRef(ref) + b.watchRef(ref);
     });
     var notified = 0;
     final ref = Ref(onChanged: () => notified++);
 
-    expect(creator.watch(ref), 0);
+    expect(creator.watchRef(ref), 0);
     expect(builds, 1);
 
     a.value = 1;
@@ -205,6 +205,6 @@ void main() {
     await settle();
     expect(builds, 2);
     expect(notified, 1);
-    expect(creator.watch(anon()), 5);
+    expect(creator.watchRef(anon()), 5);
   });
 }

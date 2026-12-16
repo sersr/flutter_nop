@@ -100,14 +100,28 @@ mixin ValueListenableRefMixin<T> on RefListenableMixin, NotifierRefMixin {
   /// Publish a new value: watched elements first, then the dependents.
   void notify() => notifyListeners();
 
-  /// Reads the value and records an edge to one owner, ignoring the scope that
+  /// Reads the value and records an edge to [context], ignoring the scope that
   /// is reading right now.
-  ///
-  /// A [BuildContext] mounts the element itself, a [Ref] mounts the owner it
-  /// carries, and a [ProviderBase] mounts itself, so a caller that already
-  /// owns a reader (`this`, a factory ref) passes it here.
-  T watch(Object owner) {
-    attachReader(owner);
+  T watch(BuildContext context) {
+    _watchContext(context);
+    return readValue();
+  }
+
+  /// Reads the value and records an edge to [ref].
+  T watchRef(Ref ref) {
+    _watchRef(ref);
+    return readValue();
+  }
+
+  /// Reads the value and records an edge to [notifier].
+  T watchNotifier(ChangeNotifier notifier) {
+    _watchNotifier(notifier);
+    return readValue();
+  }
+
+  /// Reads the value and records an edge to [node].
+  T watchNode(RefNodeMixin<Ref> node) {
+    _watchNode(node);
     return readValue();
   }
 }

@@ -10,7 +10,7 @@ part of 'notifier_scope.dart';
 ///
 /// ```dart
 /// final ref = Ref();                       // a reader you keep
-/// counter.watch(ref);                      // one edge, as long as ref lives
+/// counter.watchRef(ref);                      // one edge, as long as ref lives
 /// final local = Ref(onChanged: markDirty); // also runs a callback per change
 /// ```
 final class Ref with ChangeNotifier {
@@ -27,11 +27,11 @@ final class Ref with ChangeNotifier {
     if (_disposed) {
       // A disposed ref has no lifetime left to walk the graph with: it is
       // registered directly and nothing else.
-      provider.mount(this);
+      provider._mount(this);
       return;
     }
     if ((_providers ??= <RefListenableMixin>{}).add(provider)) {
-      provider.mount(this);
+      provider._mount(this);
     }
   }
 
@@ -46,7 +46,7 @@ final class Ref with ChangeNotifier {
     final items = List.of(providers);
     providers.clear();
     for (var item in items) {
-      item.unmount(this);
+      item._unmount(this);
     }
   }
 
@@ -94,11 +94,11 @@ final class Ref with ChangeNotifier {
 ///
 /// A scope is pushed for the duration of one element build and popped when it
 /// returns. `.value` inside that window subscribes the element's own ref, the
-/// way `watch(ref)` would, and attaches provider slots to the nearest
+/// way `watchRef(ref)` would, and attaches provider slots to the nearest
 /// [ProviderContainer]'s manager. It is deliberately the only scope: a factory
 /// or a node builder creates objects and runs their constructors, so a read
 /// there would belong to whatever object happens to be constructed, not to the
-/// provider; those places declare their edges explicitly with `watch(ref)`.
+/// provider; those places declare their edges explicitly with `watchRef(ref)`.
 ///
 /// Everything is a stack of plain objects on purpose: no zone, so an exception
 /// or an early return cannot leave a reader behind as long as the pusher pops
@@ -146,18 +146,18 @@ mixin RefListenableMixin {
   ///
   /// Per node, on by default. Set it to `false` on one node and that node's
   /// `.value` only reads — every edge has to be declared explicitly with
-  /// `watch(ref)` / `watch(context)`. `read()` already behaves this way
+  /// `watchRef(ref)` / `watch(context)`. `read()` already behaves this way
   /// regardless of the switch.
   bool autoHoldEnabled = true;
 
   /// Subscribes the element that is building right now, so a plain `.value` in
-  /// a widget build behaves like `watch(ref)`.
+  /// a widget build behaves like `watchRef(ref)`.
   ///
   /// An element build is the only place a read scope is pushed. A provider
   /// factory and a node builder create objects and run their constructors, so
   /// a read there would be recorded against the provider that happens to be
   /// building rather than the object being constructed; both of them receive a
-  /// ref and declare their edges with `watch(ref)` instead.
+  /// ref and declare their edges with `watchRef(ref)` instead.
   ///
   /// Outside an element build ([_currentContext] is null) it does nothing: a
   /// top-level read stays inert. Skipped entirely while [autoHoldEnabledGlobal]
@@ -166,11 +166,11 @@ mixin RefListenableMixin {
     if (!autoHoldEnabledGlobal || !autoHoldEnabled) return;
     final context = _currentContext;
     if (context == null) return;
-    attachContainer(context);
     if (context is NotifyScopeElementMixin) {
-      attachReader(context.ownRef);
+      attachContainer(context);
+      _watchRef(context.ownRef);
     } else {
-      attachReader(context);
+      _watchContext(context);
     }
   }
 
@@ -189,29 +189,26 @@ mixin RefListenableMixin {
 
   bool get hasNoDependents => _weakRefs.isEmpty;
 
-  /// Registers whatever `watch` / `get` was handed.
-  ///
-  /// A [Ref] or a [ProviderBase] goes through its `dependOn` path, which keeps
-  /// the reader-side list in step so the reader can detach its edges later;
-  /// anything else — an element, a state, a bare owner — is mounted as it is.
-  void attachReader(Object reader) {
-    if (reader is Ref) {
-      reader.dependOn(this);
-    } else if (reader is ProviderBase) {
-      _dependOnProvider(reader, this);
-    } else {
-      mount(reader);
-    }
+  void _watchContext(BuildContext context) {
+    attachContainer(context);
+    _mount(context);
   }
+
+  void _watchRef(Ref ref) => ref.dependOn(this);
+
+  void _watchNotifier(ChangeNotifier notifier) => _mount(notifier);
+
+  void _watchNode(RefNodeMixin<Ref> node) => _mount(node);
+
+  void _watchProvider(ProviderBase owner) => _mount(owner);
 
   /// Registers [reader] as reading this provider.
   ///
-  /// [reader] is the ref that read — the element's own ref for
-  /// `watch(context)`, a factory's ref, a [ProviderBase] instance for
-  /// `watch(this)`, or a ref the caller built and keeps. The edge is keyed by
-  /// the reader's identity, so one ref reading this provider twice is one
-  /// register and one [unmount].
-  void mount(Object reader) {
+  /// [reader] is a typed owner: an element context, a ref, a notifier, a node,
+  /// or a [ProviderBase] instance. The edge is keyed by the reader's identity,
+  /// so one reader watching this provider twice is one register and one
+  /// [_unmount].
+  void _mount(Object reader) {
     if (isClosed) return;
 
     // A provider reading itself would invalidate itself in a loop: the edge is
@@ -244,7 +241,7 @@ mixin RefListenableMixin {
   /// Drops the edge [reader] holds, if it still holds it.
   ///
   /// The identity check keeps a reused hash from removing somebody else's edge.
-  void unmount(Object reader) {
+  void _unmount(Object reader) {
     final key = AttachKey(identityHashCode(reader));
     if (!identical(_weakRefs[key]?.target, reader)) return;
     _drop(key);
@@ -323,8 +320,8 @@ mixin RefListenableMixin {
         case Ref ref when !ref._disposed:
           ref.invalidate();
         case ProviderBase():
-          // An instance's own `watch(this)` is a read edge only: a change
-          // upstream never rebuilds the instance, the factory owns that decision.
+          // A ProviderBase owner registered through `watchProvider` is a read edge
+          // only: an upstream change never rebuilds the instance.
           break;
         // ignore: invalid_use_of_protected_member
         case ChangeNotifier notifier when notifier.hasListeners:

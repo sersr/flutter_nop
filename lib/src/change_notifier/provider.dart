@@ -8,10 +8,9 @@ part of 'notifier_scope.dart';
 /// object on the slot; [markNeedsRecreate] walks them so they rebuild in turn;
 /// a change of the set is reported through `onDependentsChanged`.
 ///
-/// `T get value` and `T get(reader)` are the read API.
+/// `T get value` and the typed read methods are the read API.
 mixin ProviderMixin<T> on RefListenableMixin {
   T get value;
-  T get(Object reader);
 
   /// Forced rebuild, reached from `creator.refresh()`.
   ///
@@ -64,6 +63,12 @@ abstract class _Slot<T, P>
   /// A one-shot read: builds when the slot is empty, restarts the close
   /// countdown, and registers nothing.
   T readTemp();
+
+  T _readContext(BuildContext context);
+  T _readRef(Ref ref);
+  T _readProvider(ProviderBase owner);
+  T _readNotifier(ChangeNotifier notifier);
+  T _readNode(RefNodeMixin<Ref> node);
 }
 
 /// Slot for a product that is itself a live node, i.e. a [RefListenableMixin].
@@ -217,7 +222,6 @@ final class _ProviderInstance<T, P> extends _Slot<T, P>
     _cancelTimers();
     final previous = _peek;
     _object = null;
-
     childRef._detachProviders();
     final wasBuilding = _building;
     _building = true;
@@ -371,20 +375,17 @@ mixin _InstanceSlotMixin<T, P> on _Slot<T, P> {
     final providers = childRef._providers;
     if (providers != null) {
       for (final provider in List.of(providers)) {
-        if (provider case final ContainerManagedMixin managed) {
-          managed.attachManager(manager);
-        }
+        _attachManagerToProvider(provider, manager);
       }
     }
-    if (_peek case final ProviderBase product) {
-      final edges = _providerEdges[product];
-      if (edges != null) {
-        for (final provider in List.of(edges)) {
-          if (provider case final ContainerManagedMixin managed) {
-            managed.attachManager(manager);
-          }
-        }
-      }
+  }
+
+  void _attachManagerToProvider(
+    RefListenableMixin provider,
+    ContainerManagerMixin manager,
+  ) {
+    if (provider case final ContainerManagedMixin managed) {
+      managed.attachManager(manager);
     }
   }
 
@@ -396,7 +397,7 @@ mixin _InstanceSlotMixin<T, P> on _Slot<T, P> {
   }
 
   /// The value, building one when the slot is empty, and subscribing whatever
-  /// scope is reading right now the way `watch(ref)` would.
+  /// scope is reading right now the way `watchRef(ref)` would.
   @override
   T get value {
     final result = instance;
@@ -435,19 +436,51 @@ mixin _InstanceSlotMixin<T, P> on _Slot<T, P> {
   }
 
   @override
-  T get(Object reader) {
+  @override
+  T _readContext(BuildContext context) {
     if (_closed) {
-      // Nothing holds this slot any more: hand the read to the creator so it
-      // builds a fresh one under the same key instead of reviving this one.
-      return creator._slotFor(group, params, key).get(reader);
+      return creator._slotFor(group, params, key)._readContext(context);
     }
+    return _readWith(() => _watchContext(context));
+  }
 
-    final result = instance;
-    if (reader is BuildContext) {
-      final manager = ProviderContainer.maybeOf(reader);
-      if (manager != null) attachManager(manager);
+  @override
+  T _readRef(Ref ref) {
+    if (_closed) {
+      return creator._slotFor(group, params, key)._readRef(ref);
     }
-    attachReader(reader);
+    return _readWith(() => _watchRef(ref));
+  }
+
+  @override
+  @override
+  T _readProvider(ProviderBase owner) {
+    if (_closed) {
+      return creator._slotFor(group, params, key)._readProvider(owner);
+    }
+    return _readWith(() => _watchProvider(owner));
+  }
+
+  @override
+  T _readNotifier(ChangeNotifier notifier) {
+    if (_closed) {
+      return creator._slotFor(group, params, key)._readNotifier(notifier);
+    }
+    return _readWith(() => _watchNotifier(notifier));
+  }
+
+  @override
+  @override
+  T _readNode(RefNodeMixin<Ref> node) {
+    if (_closed) {
+      return creator._slotFor(group, params, key)._readNode(node);
+    }
+    return _readWith(() => _watchNode(node));
+  }
+
+  T _readWith(void Function() attach) {
+    final result = instance;
+    attach();
     _autoHold();
     return result;
   }
@@ -455,12 +488,12 @@ mixin _InstanceSlotMixin<T, P> on _Slot<T, P> {
   /// Closes an object that leaves the slot for good: replaced by a rebuild, or
   /// dropped when the slot itself closes.
   ///
-  /// It runs the same steps for both paths — detach the back-pointer, run
-  /// `onDispose`, then drop the read edges the object kept through `watch(this)`.
+  /// It detaches the back-pointer and runs the provider's own disposal path,
+  /// which triggers `onDispose` and then drops the read edges the object kept
+  /// through `watchProvider(this)`.
   void _retire(ProviderBase instance) {
     instance._slot = null;
     instance._disposeInner();
-    _detachProviderEdges(instance);
   }
 
   Duration get grace;
@@ -497,9 +530,10 @@ mixin _InstanceSlotMixin<T, P> on _Slot<T, P> {
     if (_closed) return;
     _phase = _SlotPhase.closed;
     _cancelTimers();
+    final instance = _peek;
+    final owned = List<ContainerManagedMixin>.of(_owners);
     releaseManagers();
 
-    final instance = _peek;
     _object = null;
     _error = null;
     _errorStackTrace = null;
@@ -508,8 +542,14 @@ mixin _InstanceSlotMixin<T, P> on _Slot<T, P> {
     if (noplogEnabled) {
       nopLog.w('$T:$params');
     }
-    if (instance case ProviderBase i) _retire(i);
-
+    if (instance case ProviderBase i) {
+      _retire(i);
+      for (final provider in owned) {
+        if (provider is RefListenableMixin) {
+          (provider as RefListenableMixin)._unmount(i);
+        }
+      }
+    }
     closeNode();
     creator._onRemove(this);
   }

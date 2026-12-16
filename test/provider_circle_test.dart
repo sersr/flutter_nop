@@ -2,17 +2,17 @@ import 'package:flutter_nop/flutter_nop.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 String getFirst(Ref ref) {
-  secondProvider.watch(ref);
+  secondProvider.watchRef(ref);
   return '1';
 }
 
 String getSecond(Ref ref) {
-  thirdProvider.watch(ref);
+  thirdProvider.watchRef(ref);
   return '2';
 }
 
 String getThird(Ref ref) {
-  firstProvider.watch(ref);
+  firstProvider.watchRef(ref);
   return '3';
 }
 
@@ -25,7 +25,7 @@ void main() {
     final ref = Ref();
     CircularDependencyError? error;
     try {
-      firstProvider.watch(ref);
+      firstProvider.watchRef(ref);
     } catch (e) {
       if (e is CircularDependencyError) {
         error = e;

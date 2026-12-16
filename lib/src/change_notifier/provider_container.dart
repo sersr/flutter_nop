@@ -62,21 +62,46 @@ class ProviderContainerScope extends InheritedWidget {
 /// One side of a container reference: an object managed by one or more
 /// [ContainerManagerMixin]s.
 ///
-/// The object records which managers own it and closes only when the last one
-/// is gone. Internal provider dependencies never add entries here; they are
-/// owned by the same container without a separate reference count.
+/// The object records which managers own it and closes only when the last
+/// external manager is gone. `_owners` is the second level: provider slots
+/// owned through `CreatorMixin.watchProvider(this)`. They do not count as container
+/// references and are synced to this object's container managers.
 mixin ContainerManagedMixin {
   final _managers = <ContainerManagerMixin>{};
+  final _owners = <ContainerManagedMixin>{};
   var _closedByContainer = false;
 
-  /// Whether at least one container manager currently owns this object.
+  /// Whether at least one external container manager currently owns this object.
   bool get hasManagers => _managers.isNotEmpty;
 
   void attachManager(ContainerManagerMixin manager) {
     if (_closedByContainer || manager.isDisposed) return;
     if (!_managers.add(manager)) return;
     manager._instances.add(this);
+    _syncOwnedToManagers();
     onManagerAttached(manager);
+  }
+
+  void attachOwned(ContainerManagedMixin owned) {
+    if (_closedByContainer) return;
+    _owners.add(owned);
+    for (final manager in List.of(_managers)) {
+      owned.attachManager(manager);
+    }
+  }
+
+  void detachOwned(ContainerManagedMixin owned) {
+    _owners.remove(owned);
+  }
+
+  /// Every second-level owner is contained in this object's managers.
+  void _syncOwnedToManagers() {
+    if (_owners.isEmpty || _managers.isEmpty) return;
+    for (final owned in _owners) {
+      for (final manager in _managers) {
+        owned.attachManager(manager);
+      }
+    }
   }
 
   /// Called after [manager] was actually added; slots use it to cancel the
@@ -86,12 +111,17 @@ mixin ContainerManagedMixin {
   void detachManager(ContainerManagerMixin manager) {
     if (!_managers.remove(manager)) return;
     manager._instances.remove(this);
+    if (_owners.isNotEmpty && _managers.isNotEmpty) _syncOwnedToManagers();
     _checkManagers();
   }
 
-  /// A container is going away: its set of instances was already cleared.
-  void _removeManager(ContainerManagerMixin manager) {
-    if (_managers.remove(manager)) _checkManagers();
+  /// A container is going away: remove it from this instance and report
+  /// whether this instance now has no managers left. Synchronization only runs
+  /// when an owner and a remaining manager both exist.
+  bool _removeManager(ContainerManagerMixin manager) {
+    if (!_managers.remove(manager)) return false;
+    if (_owners.isNotEmpty && _managers.isNotEmpty) _syncOwnedToManagers();
+    return _managers.isEmpty;
   }
 
   void _checkManagers() {
@@ -107,11 +137,13 @@ mixin ContainerManagedMixin {
   /// object is never kept in a manager's set.
   void releaseManagers() {
     _closedByContainer = true;
-    if (_managers.isEmpty) return;
-    for (final manager in List.of(_managers)) {
-      manager._instances.remove(this);
+    if (_managers.isNotEmpty) {
+      for (final manager in List.of(_managers)) {
+        manager._instances.remove(this);
+      }
+      _managers.clear();
     }
-    _managers.clear();
+    _owners.clear();
   }
 }
 
@@ -129,8 +161,16 @@ mixin class ContainerManagerMixin {
     _disposed = true;
     final instances = List.of(_instances);
     _instances.clear();
+    List<ContainerManagedMixin>? pending;
     for (final instance in instances) {
-      instance._removeManager(this);
+      if (instance._removeManager(this)) {
+        (pending ??= <ContainerManagedMixin>[]).add(instance);
+      }
+    }
+    if (pending != null) {
+      for (final instance in pending) {
+        instance._checkManagers();
+      }
     }
   }
 }

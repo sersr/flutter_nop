@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// `.value` subscribes to the element that is building: an element build is
 /// the only read scope. A node recompute and a provider factory create objects,
-/// so they declare their edges with `mount(ref)` instead. `read` never
+/// so they declare their edges with `watchRef(ref)` instead. `read` never
 /// subscribes. Nothing here uses a zone, so a plain read outside a build stays a
 /// plain read.
 void main() {
@@ -137,7 +137,7 @@ void main() {
 
     final sum = ((Ref ref) {
       computes++;
-      return a.watch(ref) + b.watch(ref);
+      return a.watchRef(ref) + b.watchRef(ref);
     }).val;
 
     await tester.pumpWidget(
@@ -155,7 +155,7 @@ void main() {
     expect(
       computes,
       greaterThan(initial),
-      reason: '`mount(ref)` inside the builder should have held `a`',
+      reason: '`watchRef(ref)` inside the builder should have held `a`',
     );
     expect(find.text('12'), findsOneWidget);
   });
@@ -196,7 +196,7 @@ void main() {
 
     final creator = InstanceCreator<int>((ref) {
       created++;
-      return source.watch(ref);
+      return source.watchRef(ref);
     });
 
     await tester.pumpWidget(
@@ -250,11 +250,11 @@ void main() {
 
   testWidgets('provider 槽位的 .value 在元素里自动订阅', (tester) async {
     final source = 0.val;
-    final creator = InstanceCreator<int>((ref) => source.watch(ref));
+    final creator = InstanceCreator<int>((ref) => source.watchRef(ref));
     // Warm the slot through a strong ref so `.value` has an instance to hand
     // back; the read itself must not subscribe the element.
     final keeper = Ref();
-    expect(creator.watch(keeper), 0);
+    expect(creator.watchRef(keeper), 0);
 
     var builds = 0;
 

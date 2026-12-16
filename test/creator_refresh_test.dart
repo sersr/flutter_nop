@@ -17,7 +17,7 @@ void main() {
     var notified = 0;
     final r = Ref(onChanged: () => notified++);
 
-    final first = creator.watch(r);
+    final first = creator.watchRef(r);
     expect(created, 1);
 
     creator.refresh();
@@ -26,7 +26,7 @@ void main() {
     expect(first.hits, 1);
     expect(notified, greaterThan(0));
 
-    final next = creator.watch(r);
+    final next = creator.watchRef(r);
     expect(identical(first, next), isFalse);
     expect(next.hits, 0);
   });
@@ -35,10 +35,10 @@ void main() {
     var created = 0;
     final creator = InstanceCreator<ValueNotifierRef<int>>((ref) {
       created++;
-      return ValueNotifierRef(0)..watch(ref);
+      return ValueNotifierRef(0)..watchRef(ref);
     });
 
-    final node = creator.watch(Ref());
+    final node = creator.watchRef(Ref());
     creator.refresh();
 
     expect(created, 1);
@@ -57,7 +57,7 @@ void main() {
       return RefreshProbe();
     });
 
-    live.watch(Ref());
+    live.watchRef(Ref());
     expect(InstanceManager.creators.contains(live), isTrue);
     expect(InstanceManager.creators.contains(idle), isFalse);
 

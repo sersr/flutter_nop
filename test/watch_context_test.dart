@@ -13,7 +13,7 @@ void main() {
     var created = 0;
     final creator = InstanceCreator<Box>((ref) {
       created++;
-      return Box(ValueListenableRef<int>(notifier).watch(ref));
+      return Box(ValueListenableRef<int>(notifier).watchRef(ref));
     });
 
     await tester.pumpWidget(
@@ -45,7 +45,7 @@ void main() {
     var created = 0;
     final creator = InstanceCreator<Box>((ref) {
       created++;
-      return Box(ValueListenableRef<int>(notifier).watch(ref));
+      return Box(ValueListenableRef<int>(notifier).watchRef(ref));
     });
 
     await tester.pumpWidget(

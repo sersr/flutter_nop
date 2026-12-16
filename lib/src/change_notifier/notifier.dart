@@ -247,15 +247,34 @@ mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
     return _value;
   }
 
-  /// Reads the value and records an edge to one owner.
+  T? _readWatchValue() => _peek;
+
+  /// Reads the value and records an edge to [context].
   ///
-  /// A [Ref] is mounted as it is, a [BuildContext] mounts the element itself.
   /// Reading never goes through [value], so the auto-hold path stays out of it
   /// and a node watched from inside its own recompute does not subscribe the
   /// scope twice.
-  T? watch(Object owner) {
-    attachReader(owner);
-    return _peek;
+  T? watch(BuildContext context) {
+    _watchContext(context);
+    return _readWatchValue();
+  }
+
+  /// Reads the value and records an edge to [ref].
+  T? watchRef(Ref ref) {
+    _watchRef(ref);
+    return _readWatchValue();
+  }
+
+  /// Reads the value and records an edge to [notifier].
+  T? watchNotifier(ChangeNotifier notifier) {
+    _watchNotifier(notifier);
+    return _readWatchValue();
+  }
+
+  /// Reads the value and records an edge to [node].
+  T? watchNode(RefNodeMixin<Ref> node) {
+    _watchNode(node);
+    return _readWatchValue();
   }
 
   T? _value;
@@ -364,9 +383,30 @@ class NotifierRef<T>
   /// `value` is typed `T`, so this read is too: a ref that asks a synchronous
   /// node for its value gets it computed, never a `null` cast.
   @override
-  T watch(Object owner) {
-    attachReader(owner);
-    return _readNow();
+  T _readWatchValue() => _readNow();
+
+  @override
+  T watch(BuildContext context) {
+    _watchContext(context);
+    return _readWatchValue();
+  }
+
+  @override
+  T watchRef(Ref ref) {
+    _watchRef(ref);
+    return _readWatchValue();
+  }
+
+  @override
+  T watchNotifier(ChangeNotifier notifier) {
+    _watchNotifier(notifier);
+    return _readWatchValue();
+  }
+
+  @override
+  T watchNode(RefNodeMixin<Ref> node) {
+    _watchNode(node);
+    return _readWatchValue();
   }
 
   @override
