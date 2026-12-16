@@ -152,8 +152,8 @@ final class InstanceCreator<T> extends CreatorMixin<T, void> {
   /// dependency to declare.
   ///
   /// The provider then has no recreate edge at all: a change upstream never
-  /// rebuilds it. What the instance reads later goes through its own
-  /// [ProviderBase.selfRef] or `read()`.
+  /// rebuilds it. What the instance reads later goes through `watch(this)` to
+  /// hold what it reads, or `creator.read()` when no edge is wanted.
   ///
   /// ```dart
   /// final counter = InstanceCreator<Counter>.withoutRef(Counter.new);
@@ -166,10 +166,10 @@ final class InstanceCreator<T> extends CreatorMixin<T, void> {
   /// rebuilds it. A [Ref] is mounted as it is — the ref is the reader, and how
   /// long it lives is how long the instance stays.
   /// {@endtemplate}
-  T watch(Object obj, {Object? group, Object? key}) {
+  T watch(Object owner, {Object? group, Object? key}) {
     // A [Ref] mounts itself, a [BuildContext] mounts the element: either way the
     // read registers one reader and no ticket object.
-    return _slotFor(group, null, key).get(obj);
+    return _slotFor(group, null, key).get(owner);
   }
 
   /// {@template nop_creator_value}
@@ -233,8 +233,8 @@ final class InstanceCreatorParams<T, P extends Object>
     : super((ref) => create(ref.params));
 
   /// {@macro nop_creator_watch}
-  T watch(Object obj, P params, {Object? group, Object? key}) {
-    return _slotFor(group, params, key).get(obj);
+  T watch(Object owner, P params, {Object? group, Object? key}) {
+    return _slotFor(group, params, key).get(owner);
   }
 
   /// {@macro nop_creator_value}

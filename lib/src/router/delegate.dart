@@ -16,8 +16,7 @@ class RouteRestorable extends StatefulWidget {
   RouteQueue get routeQueue => delegate._routeQueue;
 
   static RouteRestorableState? maybeOf(BuildContext context) {
-    final scope = context.dependOnInheritedWidgetOfExactType<_NRouterScope>();
-    return scope?.state;
+    return find(context);
   }
 
   static RouteRestorableState? find(BuildContext? context) {
@@ -86,43 +85,44 @@ class RouteRestorableState extends State<RouteRestorable>
     final state = routeInformation.state;
     final stateEntry = RouteQueue.getLast(state, delegate);
 
-    assert(Log.e('uri: ${routeInformation.uri}'));
-
-    final pre = routeQueue.pre;
-    if (stateEntry != null && stateEntry.eq(pre)) {
-      // assert(Log.i('pre:'));
-      // assert(Log.w(pre?.toJson(detail: true).logPretty()));
-      // assert(Log.i('state:'));
-      // assert(Log.w(stateEntry.toJson(detail: true).logPretty()));
-      assert(!routeQueue.isSingle);
-      routeQueue._current?._removeCurrent(update: false);
-    } else {
-      RouteQueueEntry? entry = stateEntry;
-
-      if (entry == null) {
-        final uri = routeInformation.uri;
-
-        final realParams = <String, dynamic>{};
-
-        final route = delegate.rootPage.getPageFromLocation(
-          uri.path,
-          realParams,
-        );
-        if (route == null) {
-          return SynchronousFuture(false);
+    if (stateEntry != null) {
+      // The history entry may point at an entry already in the stack (a
+      // multi-step back jump) or at one that was popped (forward). Reuse the
+      // existing entry instead of inserting a duplicate page key.
+      final existing = routeQueue.findByPageKey(stateEntry.pageKey);
+      if (existing != null) {
+        if (!identical(existing, routeQueue.current)) {
+          while (routeQueue.current != null &&
+              !identical(routeQueue.current, existing)) {
+            routeQueue.current!._removeCurrent(refresh: false, update: false);
+          }
+          routeQueue.refresh();
         }
-
-        final pageKey = delegate.newPageKey(prefix: 'p+');
-        entry = RouteQueueEntry(
-          params: realParams,
-          nPage: route,
-          queryParams: uri.queryParameters,
-          pageKey: pageKey,
-        );
+        return SynchronousFuture(true);
       }
 
-      routeQueue.insert(entry, update: false);
+      routeQueue.insert(stateEntry, update: false);
+      return SynchronousFuture(true);
     }
+
+    final uri = routeInformation.uri;
+    final realParams = <String, dynamic>{};
+
+    final route = delegate.rootPage.getPageFromLocation(uri.path, realParams);
+    if (route == null) {
+      return SynchronousFuture(false);
+    }
+
+    final pageKey = delegate.newPageKey(prefix: 'p+');
+    final entry = delegate._redirect(
+      RouteQueueEntry(
+        params: realParams,
+        nPage: route,
+        queryParams: uri.queryParameters,
+        pageKey: pageKey,
+      ),
+    );
+    routeQueue.insert(entry, update: false);
     return SynchronousFuture(true);
   }
 
@@ -196,7 +196,7 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
     return false;
   }
 
-  late final _observer = _RouteQueueObverser(router);
+  late final _observer = _RouteQueueObserver(router);
 
   Route? get topRoute => _observer.topRoute;
 
@@ -213,24 +213,15 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
             pages: _routeQueue.pages,
             key: navigatorKey,
             observers: navObservers,
-            onDidRemovePage: _onDipRemovePage,
+            onDidRemovePage: _onDidRemovePage,
           );
         },
       ),
     );
   }
 
-  // bool _onPopPage(Route route, result) {
-  //   if (!route.didPop(result)) {
-  //     return false;
-  //   }
-  //   _routeQueue._popRoute(route);
-
-  //   return true;
-  // }
-
-  /// noop
-  static void _onDipRemovePage(Page page) {}
+  // The queue is the source of truth; page removal is driven by entries.
+  static void _onDidRemovePage(Page page) {}
 
   late final _routeQueue = RouteQueue(this);
 
@@ -242,7 +233,12 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
     Map<String, dynamic>? extra,
     Object? groupId,
   }) {
-    final uri = Uri.parse(location);
+    final Uri uri;
+    try {
+      uri = Uri.parse(location);
+    } on FormatException {
+      return rootPage.errorBuild(location, params, extra ?? const {}, groupId);
+    }
 
     String? path = location;
     Map<String, dynamic> query = uri.queryParameters;
@@ -284,10 +280,9 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
     entry = _redirect(entry);
     if (SchedulerBinding.instance.schedulerPhase ==
         SchedulerPhase.persistentCallbacks) {
-      // attach
-      entry._queue = _routeQueue;
-
-      // delay
+      // Called while building: insert after the frame. The entry stays
+      // unattached until then, so `entry.remove()` before the frame cancels it
+      // and `insert` skips disposed entries.
       SchedulerBinding.instance.addPostFrameCallback((timeStamp) {
         _routeQueue.insert(entry);
       });
@@ -316,18 +311,28 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
 
   final random = Random();
 
+  static const _pageKeyChars =
+      'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+
   ValueKey<String> newPageKey({String prefix = 'n+'}) {
     final key = String.fromCharCodes(
-      List.generate(24, (_) => random.nextInt(97) + 33),
+      List.generate(
+        24,
+        (_) => _pageKeyChars.codeUnitAt(random.nextInt(_pageKeyChars.length)),
+      ),
     );
 
     return ValueKey('$prefix$key');
   }
 
   bool isValid(String location) {
-    final uri = Uri.parse(location);
-    final path = uri.path;
-    return rootPage.getPageFromLocation(path) != null;
+    try {
+      final uri = Uri.parse(location);
+      final path = uri.path;
+      return rootPage.getPageFromLocation(path) != null;
+    } on FormatException {
+      return false;
+    }
   }
 
   RouteQueueEntry go(
@@ -378,9 +383,8 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
     return _goReplacement(entry, result, animated);
   }
 
-  RouteQueueEntry goPageRepalcement(
-    NPage page,
-    UntilFn test, {
+  RouteQueueEntry goPageReplacement(
+    NPage page, {
     Map<String, dynamic> params = const {},
     Map<String, dynamic>? extra,
     Object? groupId,
@@ -396,8 +400,45 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
     return _goReplacement(entry, result, animated);
   }
 
+  @Deprecated('use goPageReplacement.')
+  RouteQueueEntry goPageRepalcement(
+    NPage page,
+    UntilFn test, {
+    Map<String, dynamic> params = const {},
+    Map<String, dynamic>? extra,
+    Object? groupId,
+    Object? result,
+    bool animated = true,
+  }) {
+    return goPageReplacement(
+      page,
+      params: params,
+      extra: extra,
+      groupId: groupId,
+      result: result,
+      animated: animated,
+    );
+  }
+
   RouteQueueEntry _goReplacement(
     RouteQueueEntry entry,
+    Object? result,
+    bool animated,
+  ) {
+    entry = _redirect(entry);
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (!entry._disposed) _applyReplacement(entry, result, animated);
+      });
+    } else {
+      _applyReplacement(entry, result, animated);
+    }
+    return entry;
+  }
+
+  void _applyReplacement(
+    RouteQueueEntry newEntry,
     Object? result,
     bool animated,
   ) {
@@ -423,15 +464,19 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
         removed = true;
       }
     }
-    if (!removed) queue.current?._removeCurrent(result: result, update: false);
-    final newEntry = _redirect(entry);
+    if (!removed) {
+      queue.current?._removeCurrent(
+        result: result,
+        refresh: false,
+        update: false,
+      );
+    }
 
     if (topEntry != null && !animated) {
       newEntry.replace(topEntry.pageKey);
     }
 
     queue.insert(newEntry, replace: !removed);
-    return newEntry;
   }
 
   void popUntilNav(UntilFn test) {
@@ -473,15 +518,15 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
   }
 
   bool canPop() => navigatorKey.currentState?.canPop() ?? !_routeQueue.isSingle;
-  Future<bool> maybePop() =>
-      navigatorKey.currentState?.maybePop() ?? SynchronousFuture(false);
+  Future<bool> maybePop([Object? result]) =>
+      navigatorKey.currentState?.maybePop(result) ?? SynchronousFuture(false);
 
   void popUntil(UntilFn test) {
     popUntilNav(test);
   }
 
   void pop([Object? result]) {
-    navigatorKey.currentState?.pop();
+    navigatorKey.currentState?.pop(result);
   }
 
   @override
@@ -510,17 +555,31 @@ class RouterAction {
 
   final RouteQueueEntry baseEntry;
   final NRouter router;
+  bool _used = false;
+
+  void _ensureUnused() {
+    if (_used) {
+      throw StateError(
+        'RouterAction can only be used once; create a new action for each '
+        'navigation.',
+      );
+    }
+    _used = true;
+  }
 
   RouteQueueEntry go() {
+    _ensureUnused();
     return router.routerDelegate._run(baseEntry);
   }
 
   RouteQueueEntry goUntil(UntilFn test) {
+    _ensureUnused();
     router.routerDelegate.popUntilNav(test);
-    return go();
+    return router.routerDelegate._run(baseEntry);
   }
 
   RouteQueueEntry goReplacement({Object? result, bool animated = true}) {
+    _ensureUnused();
     return router.routerDelegate._goReplacement(baseEntry, result, animated);
   }
 }

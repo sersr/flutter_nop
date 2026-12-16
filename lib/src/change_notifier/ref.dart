@@ -173,12 +173,14 @@ mixin RefListenableMixin {
 
   /// Registers whatever `watch` / `get` was handed.
   ///
-  /// A [Ref] goes through [Ref.dependOn], which keeps the reader-side list in
-  /// step; anything else — an element, a state, a bare owner — is mounted as it
-  /// is.
+  /// A [Ref] or a [ProviderBase] goes through its `dependOn` path, which keeps
+  /// the reader-side list in step so the reader can detach its edges later;
+  /// anything else — an element, a state, a bare owner — is mounted as it is.
   void attachReader(Object reader) {
     if (reader is Ref) {
       reader.dependOn(this);
+    } else if (reader is ProviderBase) {
+      _dependOnProvider(reader, this);
     } else {
       mount(reader);
     }
@@ -187,9 +189,10 @@ mixin RefListenableMixin {
   /// Registers [reader] as reading this provider.
   ///
   /// [reader] is the ref that read — the element's own ref for
-  /// `watch(context)`, a factory's ref, a node's `selfRef`, or a ref the caller
-  /// built and keeps. The edge is keyed by the reader's identity, so one ref
-  /// reading this provider twice is one register and one [unmount].
+  /// `watch(context)`, a factory's ref, a [ProviderBase] instance for
+  /// `watch(this)`, or a ref the caller built and keeps. The edge is keyed by
+  /// the reader's identity, so one ref reading this provider twice is one
+  /// register and one [unmount].
   void mount(Object reader) {
     if (isClosed) return;
 
@@ -301,8 +304,8 @@ mixin RefListenableMixin {
         case Ref ref when !ref._disposed:
           ref.invalidate();
         case ProviderBase():
-          // An instance's own ref is a read edge only: a change upstream never
-          // rebuilds the instance, the factory owns that decision.
+          // An instance's own `watch(this)` is a read edge only: a change
+          // upstream never rebuilds the instance, the factory owns that decision.
           break;
         // ignore: invalid_use_of_protected_member
         case ChangeNotifier notifier when notifier.hasListeners:

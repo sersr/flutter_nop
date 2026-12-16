@@ -253,8 +253,8 @@ mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
   /// Reading never goes through [value], so the auto-hold path stays out of it
   /// and a node watched from inside its own recompute does not subscribe the
   /// scope twice.
-  T? watch(Object obj) {
-    attachReader(obj);
+  T? watch(Object owner) {
+    attachReader(owner);
     return _peek;
   }
 
@@ -364,8 +364,8 @@ class NotifierRef<T>
   /// `value` is typed `T`, so this read is too: a ref that asks a synchronous
   /// node for its value gets it computed, never a `null` cast.
   @override
-  T watch(Object obj) {
-    attachReader(obj);
+  T watch(Object owner) {
+    attachReader(owner);
     return _readNow();
   }
 

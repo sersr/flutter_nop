@@ -1,7 +1,7 @@
 part of 'router.dart';
 
-class _RouteQueueObverser extends NavigatorObserver {
-  _RouteQueueObverser(this.router);
+class _RouteQueueObserver extends NavigatorObserver {
+  _RouteQueueObserver(this.router);
   final NRouter router;
 
   Route? _topRoute;
@@ -140,9 +140,10 @@ class RouteQueue with ChangeNotifier, _RouteQueueMixin {
 
     _root = other._root;
     _current = other._current;
-    _length = other.length;
+    _length = other._length;
     other._root = null;
     other._current = null;
+    other._length = 0;
 
     refresh();
     _updateRouteInfo(true);
@@ -237,23 +238,43 @@ class RouteQueue with ChangeNotifier, _RouteQueueMixin {
     return entry;
   }
 
-  static RouteQueueEntry? getLast(Object? data, NRouterDelegate delegate) {
-    if (data case {'list': [..., Map last]}) {
-      if (RouteQueueEntry.canParse(last)) {
-        return RouteQueueEntry.fromJson(last, delegate);
+  RouteQueueEntry? findByPageKey(ValueKey<String> pageKey) {
+    RouteQueueEntry? entry;
+    forEach((e) {
+      if (e.pageKey == pageKey) {
+        entry = e;
+        return true;
       }
+      return false;
+    });
+    return entry;
+  }
+
+  static RouteQueueEntry? getLast(Object? data, NRouterDelegate delegate) {
+    try {
+      if (data case {'list': [..., Map last]}) {
+        if (RouteQueueEntry.canParse(last)) {
+          return RouteQueueEntry.fromJson(last, delegate);
+        }
+      }
+    } catch (_) {
+      return null;
     }
 
     return null;
   }
 
   static RouteQueue? fromJson(Object? data, NRouterDelegate delegate) {
-    switch (data) {
-      case {'list': List listMap}:
-        final routeQueue = RouteQueue(delegate);
-        final list = fromListMap(listMap, routeQueue);
-        routeQueue.initWithValue(list);
-        return routeQueue;
+    try {
+      switch (data) {
+        case {'list': List listMap}:
+          final routeQueue = RouteQueue(delegate);
+          final list = fromListMap(listMap, routeQueue);
+          routeQueue.initWithValue(list);
+          return routeQueue;
+      }
+    } catch (_) {
+      return null;
     }
 
     return null;
@@ -264,7 +285,7 @@ class RouteQueue with ChangeNotifier, _RouteQueueMixin {
     RouteQueueEntry? last;
 
     for (var item in data) {
-      assert(item is Map);
+      if (item is! Map) throw const RouteQueueFromJosnError();
       final current = RouteQueueEntry.fromJson(item, parent.delegate);
 
       last?._next = current;
@@ -279,9 +300,13 @@ class RouteQueue with ChangeNotifier, _RouteQueueMixin {
   }
 
   List<RouteQueueEntry>? fromPrimitives(Object? data) {
-    switch (data) {
-      case {'list': List listMap}:
-        return fromListMap(listMap, this);
+    try {
+      switch (data) {
+        case {'list': List listMap}:
+          return fromListMap(listMap, this);
+      }
+    } catch (_) {
+      return null;
     }
     return null;
   }
@@ -425,13 +450,15 @@ class RouteQueueEntry with _RouteQueueEntryMixin implements LogPretty {
   }) : _groupId = NPage.ignoreToken(groupId),
        _id = nPage._newRouteId;
 
+  static int _errorKeySeq = 0;
+
   static RouteQueueEntry error({
     required String path,
     NPage? nPage,
     Map params = const {},
     Object? groupId,
     Map queryParams = const {},
-    ValueKey<String> pageKey = const ValueKey('errorPage'),
+    ValueKey<String>? pageKey,
   }) {
     return RouteQueueEntry._internal(
       path: path,
@@ -439,7 +466,7 @@ class RouteQueueEntry with _RouteQueueEntryMixin implements LogPretty {
       params: params,
       queryParams: queryParams,
       groupId: groupId,
-      pageKey: pageKey,
+      pageKey: pageKey ?? ValueKey('errorPage+${_errorKeySeq++}'),
       id: -1,
     );
   }
@@ -537,7 +564,7 @@ class RouteQueueEntry with _RouteQueueEntryMixin implements LogPretty {
     Object? groupId,
   }) {
     assert(isAlone && !attached);
-    _disposed = true;
+    _complete();
 
     return RouteQueueEntry(
       nPage: page,
@@ -579,7 +606,10 @@ class RouteQueueEntry with _RouteQueueEntryMixin implements LogPretty {
       'pageKey': String pageKey,
     }) {
       final root = delegate.rootPage;
-      final route = root.getNPageFromIndex(index)!;
+      final route = root.getNPageFromIndex(index);
+      if (route == null) {
+        throw RouteQueueFromJosnError(data: json);
+      }
 
       /// reset route id
       route.resetId(id);
@@ -640,16 +670,24 @@ mixin _RouteQueueEntryMixin {
   bool get attached => _queue != null;
 
   Completer<dynamic>? _completer;
+  dynamic _result;
 
   @Deprecated('use popped.')
   Future<dynamic> get future => popped;
-  Future<dynamic> get popped => (_completer ??= Completer<dynamic>()).future;
+  Future<dynamic> get popped {
+    if (_completer case final completer?) return completer.future;
+    if (_disposed) return Future<dynamic>.value(_result);
+    return (_completer = Completer<dynamic>()).future;
+  }
 
   bool get _isCompleted => _completer != null && _completer!.isCompleted;
 
   bool get isCompleted => _isCompleted || _disposed;
 
-  bool get isActived => !isCompleted;
+  bool get isActive => !isCompleted;
+
+  @Deprecated('use isActive.')
+  bool get isActived => isActive;
 
   bool _disposed = false;
 
@@ -669,7 +707,7 @@ mixin _RouteQueueEntryMixin {
     final root = _queue;
     if (root == null) {
       /// Cancel immediately.
-      _complete();
+      _complete(result);
       return;
     }
 
@@ -684,6 +722,7 @@ mixin _RouteQueueEntryMixin {
 
   void _complete([dynamic result]) {
     _disposed = true;
+    _result = result;
     if (_completer != null && !_completer!.isCompleted) {
       _completer!.complete(result);
     }
@@ -751,3 +790,6 @@ class RouteQueueFromJosnError implements Exception {
     return 'RouteQueueFromJosnError: $data';
   }
 }
+
+/// Alias of [RouteQueueFromJosnError] with the original spelling fixed.
+typedef RouteQueueFromJsonError = RouteQueueFromJosnError;

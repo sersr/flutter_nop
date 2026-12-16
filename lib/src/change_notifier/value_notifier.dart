@@ -103,11 +103,11 @@ mixin ValueListenableRefMixin<T> on RefListenableMixin, NotifierRefMixin {
   /// Reads the value and records an edge to one owner, ignoring the scope that
   /// is reading right now.
   ///
-  /// A [BuildContext] mounts the element itself, and a [Ref] mounts the owner it
-  /// carries, so a caller that already owns a ref (`selfRef`, a factory ref)
-  /// passes it here.
-  T watch(Object obj) {
-    attachReader(obj);
+  /// A [BuildContext] mounts the element itself, a [Ref] mounts the owner it
+  /// carries, and a [ProviderBase] mounts itself, so a caller that already
+  /// owns a reader (`this`, a factory ref) passes it here.
+  T watch(Object owner) {
+    attachReader(owner);
     return readValue();
   }
 }

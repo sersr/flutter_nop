@@ -1,5 +1,30 @@
 part of 'notifier_scope.dart';
 
+/// Providers each `ProviderBase` holds through `watch(this)`.
+///
+/// Kept outside the instance so a plain `ProviderBase` carries no bookkeeping
+/// field. The entry is only created on the first `watch(this)` and is cleared
+/// when the instance is retired; an instance that is collected without being
+/// retired drops its entry with the key.
+final _providerEdges = Expando<Set<RefListenableMixin>>();
+
+void _dependOnProvider(ProviderBase owner, RefListenableMixin provider) {
+  final providers = _providerEdges[owner] ??= <RefListenableMixin>{};
+  if (providers.add(provider)) {
+    provider.mount(owner);
+  }
+}
+
+void _detachProviderEdges(ProviderBase owner) {
+  final providers = _providerEdges[owner];
+  if (providers == null) return;
+  _providerEdges[owner] = null;
+  for (final provider in providers) {
+    provider.unmount(owner);
+  }
+  providers.clear();
+}
+
 abstract class StrongProviderBase with ProviderBase, RefKeeperMixin {
   @override
   void _disposeInner() {
@@ -12,10 +37,11 @@ abstract class StrongProviderBase with ProviderBase, RefKeeperMixin {
 ///
 /// A `ProviderBase` instance does not receive the factory's ref: dependencies
 /// that should rebuild the provider are declared in the factory alone. Inside
-/// the instance, reads go through [selfRef] — a ref whose lifetime is the
-/// instance's own — or through `provider.read()` when no edge is wanted at all.
-/// Every edge
-/// is explicit: reading `.value` directly subscribes to nothing.
+/// the instance, reads use `this` as the owner — `other.watch(this)` holds what
+/// the instance reads for as long as the instance lives — or `creator.read()`
+/// when no edge is wanted at all. An upstream change never rebuilds the
+/// instance; declare those dependencies in the factory instead, and own a
+/// `Ref(onChanged: ...)` when the instance only needs to react.
 ///
 /// ```dart
 /// final class SettingController extends ProviderBase {
@@ -25,21 +51,6 @@ abstract class StrongProviderBase with ProviderBase, RefKeeperMixin {
 /// ```
 
 mixin class ProviderBase {
-  /// This instance's own ref: it lives exactly as long as the object does.
-  ///
-  /// The ref lives as long as this instance does, so what it reads is held for
-  /// that long: `provider.watch(selfRef)` keeps that provider alive. The edges
-  /// go away when the slot retires the object — `dispose()` on this ref drops
-  /// all of them at once — or, failing that, through the provider-side finalizer
-  /// that follows this ref.
-  ///
-  /// Its `onChanged` is a no-op: an upstream change never rebuilds this provider.
-  /// Declare the dependencies that should rebuild it in the factory instead, and
-  /// own a `Ref(onChanged: ...)` when the instance only needs to react.
-  late final Ref selfRef = Ref(onChanged: _neverDirty);
-
-  void _neverDirty() {}
-
   _InstanceSlotMixin? _slot;
 
   bool get mounted => _slot != null && !_slot!._closed;

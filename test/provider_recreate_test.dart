@@ -3,7 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// Every provider below reads [trigger] in its factory. That is the only
 /// dependency edge left, and it is explicit: a provider no longer receives a
-/// ref, and an instance's own [ProviderBase.selfRef] never rebuilds it, so the
+/// ref, and an instance's own `watch(this)` never rebuilds it, so the
 /// factory is the only place a recreate edge can be declared.
 late ValueListenableRefMixin<int> trigger;
 

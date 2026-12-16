@@ -40,6 +40,10 @@ abstract interface class NRouterJsonTransfrom {
   }
 
   static bool shouldTransfrom(dynamic data) {
+    return shouldTransform(data);
+  }
+
+  static bool shouldTransform(dynamic data) {
     return switch (data) {
       NRouterJsonTransfrom _ || Enum _ => true,
       Map map => map.values.any(shouldTransfrom),
@@ -78,6 +82,9 @@ abstract interface class NRouterJsonTransfrom {
   }
 }
 
+/// Alias of [NRouterJsonTransfrom] with the original spelling fixed.
+typedef NRouterJsonTransform = NRouterJsonTransfrom;
+
 class NPageMain extends NPage {
   NPageMain({
     this.relative = true,
@@ -90,7 +97,39 @@ class NPageMain extends NPage {
   }) {
     NPage._fullPathToRegExg(this);
     _index = 0;
+    _depth = 0;
     resolveFullPath(this, relative, 1);
+  }
+
+  static void resolveFullPath(NPage current, bool relative, int index) {
+    _resolveFullPath(current, relative, [index]);
+  }
+
+  static int _resolveFullPath(NPage current, bool relative, List<int> cursor) {
+    current._depth ??= 0;
+    for (var page in current.pages) {
+      String name = page.path;
+      if (relative) {
+        var parentPath = current.fullPath;
+
+        if (parentPath == '/') {
+          parentPath = '';
+        }
+        if (!name.startsWith('/')) {
+          name = '/$name';
+        }
+
+        name = '$parentPath$name';
+      }
+
+      page._fullPath = name;
+      page._index = cursor[0]++;
+      page._depth = current._depth! + 1;
+      NPage._fullPathToRegExg(page);
+
+      _resolveFullPath(page, relative, cursor);
+    }
+    return cursor[0];
   }
 
   final ErrorPageBuilder? errorPageBuilder;
@@ -113,32 +152,6 @@ class NPageMain extends NPage {
   }
 
   final bool relative;
-
-  static void resolveFullPath(NPage current, bool relative, int index) {
-    for (var page in current.pages) {
-      String name = page.path;
-      if (relative) {
-        var parentPath = current.fullPath;
-
-        if (parentPath == '/') {
-          parentPath = '';
-        }
-        if (!name.startsWith('/')) {
-          name = '/$name';
-        }
-
-        name = '$parentPath$name';
-      }
-
-      page._fullPath = name;
-      page._index = index;
-      index += 1;
-
-      NPage._fullPathToRegExg(page);
-
-      resolveFullPath(page, relative, index);
-    }
-  }
 
   NPage? getPageFromLocation(
     String location, [
@@ -354,6 +367,10 @@ class NPage {
   int get index => _index!;
   bool get isErrorPage => _index == null;
 
+  /// Depth of the route in the tree: 0 for the root, 1 for its children, etc.
+  int? _depth;
+  int get depth => _depth!;
+
   NPage? getNPageFromIndex(int index) {
     if (_index == index) return this;
     for (var page in pages) {
@@ -429,6 +446,7 @@ class NPage {
     final path = page.fullPath;
     final allMatchs = _regM.allMatches(path).toList();
     page._matchs = allMatchs;
+    parameters.clear();
 
     var start = 0;
     final buffer = StringBuffer();
@@ -440,7 +458,7 @@ class NPage {
         buffer.write(RegExp.escape(path.substring(start, m.start)));
       }
       final name = m[1];
-      buffer.write(r'(\w+)');
+      buffer.write(r'([^/]+)');
       parameters.add('$name');
       start = m.end;
     }
@@ -463,9 +481,17 @@ class NPage {
         buffer.write(path.substring(start, m.start));
       }
       final key = _params[i];
+      final value = params[key];
+      if (value == null) {
+        throw ArgumentError.value(
+          key,
+          'params',
+          'missing path parameter for "$fullPath"',
+        );
+      }
 
-      final data = NRouterJsonTransfrom.encode(params[key]);
-      buffer.write(data);
+      final data = NRouterJsonTransfrom.encode(value);
+      buffer.write(Uri.encodeComponent('$data'));
       start = m.end;
       i += 1;
     }
@@ -486,7 +512,9 @@ class NPage {
 
         final data = NRouterJsonTransfrom.encode(value);
 
-        buffer.write('$key=$data');
+        buffer.write(
+          '$key=${Uri.encodeQueryComponent(data == null ? '' : '$data')}',
+        );
       }
     }
 
@@ -538,7 +566,7 @@ class NPage {
       if (params != null) {
         final keys = current._params;
         for (var i = 0; i < keys.length; i += 1) {
-          params[keys[i]] = m[1 + i];
+          params[keys[i]] = _decodeParam(m[1 + i]!);
         }
       }
       return current;
@@ -556,6 +584,17 @@ class NPage {
       if (r != null) return r;
     }
     return null;
+  }
+
+  /// Decodes percent-encoded path values captured from [Uri.path].
+  /// A raw value that is not valid encoding is returned as-is.
+  static String _decodeParam(String value) {
+    if (!value.contains('%')) return value;
+    try {
+      return Uri.decodeComponent(value);
+    } on ArgumentError {
+      return value;
+    }
   }
 
   @override

@@ -41,16 +41,16 @@ the read happens outside a build:
 | how | returns | registers |
 | --- | --- | --- |
 | `node.value` | the value | yes — inside an element build only |
-| `node.watch(obj)` | the value | yes — `obj` names the reader |
-| `provider.watch(obj)` | the instance | yes — `obj` names the reader |
+| `node.watch(owner)` | the value | yes — `owner` names the reader |
+| `provider.watch(owner)` | the instance | yes — `owner` names the reader |
 
-`watch(obj)` is the explicit form everywhere: on a notifier (`ValueNotifierRef`,
+`watch(owner)` is the explicit form everywhere: on a notifier (`ValueNotifierRef`,
 `AList`, `AMap`) and on a derived node it returns the current value, on a
-provider the instance. The **owner** is whatever `mount` resolves `obj` to — a
-`BuildContext` gives the element itself, a `Ref` gives its owner — so one call
-covers a widget (`watch(context)`), a factory (`watch(ref)`) and a `ProviderBase`
-(`watch(selfRef)`). It records exactly that ref, never the scope that happens to
-be reading.
+provider the instance. The **owner** is whatever `mount` resolves `owner` to — a
+`BuildContext` gives the element itself, a `Ref` gives its owner, a
+`ProviderBase` gives itself — so one call covers a widget (`watch(context)`), a
+factory (`watch(ref)`) and a `ProviderBase` (`watch(this)`). It records exactly
+that ref, never the scope that happens to be reading.
 
 ```dart
 final count = 0.val;                       // ValueNotifierRef<int>
@@ -221,7 +221,7 @@ A factory that declares no edge has no use for the ref, so it can skip it —
 `InstanceCreator<T>.withoutRef(T Function())`, and for the parameterised
 form `InstanceCreatorParams<T, P>.withoutRef(T Function(P params))`, where the
 params still pick the cache key. The provider then never rebuilds itself; what
-its methods read later goes through its own `ProviderBase.selfRef` or `read()`.
+its methods read later goes through `watch(this)` or `read()`.
 
 ### Node products
 
@@ -268,7 +268,7 @@ What that means in practice:
 | a widget that owns a ref (`.ns` provider builder) | `SettingController.provider.watch(ref)` | `SettingController` |
 | a widget that just needs the value | `SettingController.provider.watch(context)` | `SettingController` |
 | inside a provider factory | `SettingController.provider.watch(ref)` | `SettingController` |
-| inside a `ProviderBase` method | `SettingController.provider.watch(selfRef)` | `SettingController` |
+| inside a `ProviderBase` method | `SettingController.provider.watch(this)` | `SettingController` |
 | no edge at all | `SettingController.provider.read()` | `SettingController` |
 
 Every one of them builds the instance on first use and returns it directly.
@@ -426,7 +426,7 @@ the job the deleted manager used to do through a ticket ref:
 | `Element` / `State` (mounted) | `markNeedsBuild()` |
 | `Rebuildable` (mounted) | `markNeedsBuild()` |
 | `Ref` | `invalidate()` → listeners + `onChanged` |
-| `ProviderBase` | ignored — an instance's own `selfRef` is a read edge only, the factory owns the rebuild |
+| `ProviderBase` | ignored — an instance's own `watch(this)` is a read edge only, the factory owns the rebuild |
 | `ChangeNotifier` with listeners | `notifyListeners()` |
 | anything else | ignored |
 
@@ -495,8 +495,11 @@ scope carries the bucket down.
 - Nothing keeps a provider alive on your behalf. While an element is mounted the
   slot stays, so a screen that reads a provider in a widget vanishes with it —
   hold it from a longer-lived owner when the state has to outlive the widget.
-- `watch(context)` / `watch(ref)` are the only way to be told. A bare `Object()`
-  or an unlistened `ChangeNotifier` as owner keeps the edge without ever
-  reacting (§5).
+- `watch(context)` / `watch(ref)` are the only way to be told. A bare `Object()`,
+  especially one created inline such as `count.watch(Object())`, keeps the edge
+  weakly without any rebuild meaning, so nobody reacts; a watched node created
+  inline such as `(0.val).watch(context)` has no external reference either — it
+  is recreated with fresh state every build, and its old edges die with it.
+  Keep both the node and the owner alive outside the build (§5).
 - A `dispose()`d `Ref` is closed for good: it cannot be reattached to a provider
   or reused as a reader.

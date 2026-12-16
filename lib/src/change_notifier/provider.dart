@@ -377,11 +377,11 @@ mixin _InstanceSlotMixin<T, P> on _Slot<T, P> {
   ///
   /// It runs the same steps for both paths — detach the back-pointer, close
   /// the [RefKeeperMixin] ref, run `onDispose`, then drop the read edges
-  /// the object kept through [ProviderBase.selfRef].
+  /// the object kept through `watch(this)`.
   void _retire(ProviderBase instance) {
     instance._slot = null;
     instance._disposeInner();
-    instance.selfRef.dispose();
+    _detachProviderEdges(instance);
   }
 
   Duration get grace;

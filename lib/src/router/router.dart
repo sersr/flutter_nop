@@ -12,9 +12,7 @@ import 'web/history_state.dart';
 
 part 'delegate.dart';
 part 'page.dart';
-part 'route_listener.dart';
 part 'route_queue.dart';
-part 'state.dart';
 
 /// Example:
 /// ```dart
@@ -97,6 +95,8 @@ class NRouter implements RouterConfig<RouteQueue> {
   @override
   late final NRouterDelegate routerDelegate;
 
+  RouteQueue get routeQueue => routerDelegate.routeQueue;
+
   bool canPop() => routerDelegate.canPop();
 
   /// Used inside [MaterialApp].builder.
@@ -132,8 +132,80 @@ class NRouter implements RouterConfig<RouteQueue> {
     );
   }
 
+  RouteQueueEntry goReplacement(
+    String location, {
+    Map<String, dynamic> params = const {},
+    Map<String, dynamic>? extra,
+    Object? groupId,
+    Object? result,
+    bool animated = true,
+  }) {
+    return routerDelegate.goReplacement(
+      location,
+      params: params,
+      extra: extra,
+      groupId: groupId,
+      result: result,
+      animated: animated,
+    );
+  }
+
+  RouteQueueEntry goPageReplacement(
+    NPage page, {
+    Map<String, dynamic> params = const {},
+    Map<String, dynamic>? extra,
+    Object? groupId,
+    Object? result,
+    bool animated = true,
+  }) {
+    return routerDelegate.goPageReplacement(
+      page,
+      params: params,
+      extra: extra,
+      groupId: groupId,
+      result: result,
+      animated: animated,
+    );
+  }
+
+  @Deprecated('use goPageReplacement.')
+  RouteQueueEntry goPageRepalcement(
+    NPage page,
+    UntilFn test, {
+    Map<String, dynamic> params = const {},
+    Map<String, dynamic>? extra,
+    Object? groupId,
+    Object? result,
+    bool animated = true,
+  }) {
+    return routerDelegate.goPageReplacement(
+      page,
+      params: params,
+      extra: extra,
+      groupId: groupId,
+      result: result,
+      animated: animated,
+    );
+  }
+
   RouteQueueEntry goUntil(String location, UntilFn until) {
     return routerDelegate.goUntil(location, until);
+  }
+
+  RouteQueueEntry goPageUntil(
+    NPage page,
+    UntilFn test, {
+    Map<String, dynamic> params = const {},
+    Map<String, dynamic>? extra,
+    Object? groupId,
+  }) {
+    return routerDelegate.goPageUntil(
+      page,
+      test,
+      params: params,
+      extra: extra,
+      groupId: groupId,
+    );
   }
 
   void popUntil(UntilFn test) {
@@ -149,6 +221,6 @@ class NRouter implements RouterConfig<RouteQueue> {
   }
 
   void maybePop([Object? result]) {
-    routerDelegate.maybePop();
+    routerDelegate.maybePop(result);
   }
 }
