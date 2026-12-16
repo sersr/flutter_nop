@@ -32,6 +32,9 @@ final class V {
 final _reader = Ref();
 Ref anon() => _reader;
 
+/// Drains the microtask queue, including follow-up hops between providers.
+Future<void> settle() => Future<void>.delayed(Duration.zero);
+
 void main() {
   late Object cached;
   late bool equalByValue;
@@ -52,7 +55,7 @@ void main() {
     cached = Object();
   });
 
-  test('重建后拿到同一个对象，不通知依赖', () {
+  test('重建后拿到同一个对象，不通知依赖', () async {
     final creator = newDerived();
 
     var notified = 0;
@@ -61,6 +64,7 @@ void main() {
     final first = creator.watch(ref);
 
     trigger.value = 1;
+    await settle();
     expect(notified, 0);
 
     // A read still hands out the object that was on the slot the whole time.
@@ -69,11 +73,12 @@ void main() {
     // The rebuilt object differs for real: the new one has to be announced.
     cached = Object();
     trigger.value = 2;
+    await settle();
     expect(notified, 1);
     expect(identical(creator.watch(anon()), cached), isTrue);
   });
 
-  test('重建后对象相等（==）时，也不通知依赖', () {
+  test('重建后对象相等（==）时，也不通知依赖', () async {
     equalByValue = true;
     final creator = newDerived();
 
@@ -82,20 +87,23 @@ void main() {
 
     creator.watch(ref);
     trigger.value = 1;
+    await settle();
     expect(notified, 0);
 
     // Equal by value but a different object: still no notify.
     value = 0;
     trigger.value = 2;
+    await settle();
     expect(notified, 0);
 
     // A different value must reach the dependents.
     value = 1;
     trigger.value = 3;
+    await settle();
     expect(notified, 1);
   });
 
-  test('ProviderBase 也重建：依赖变更换实例，旧的走 onDispose', () {
+  test('ProviderBase 也重建：依赖变更换实例，旧的走 onDispose', () async {
     final creator = InstanceCreator<Tracked>((ref) {
       trigger.watch(ref);
       return Tracked();
@@ -107,6 +115,7 @@ void main() {
     final first = creator.watch(ref);
 
     trigger.value = 1;
+    await settle();
     expect(trackedDisposed, 1);
     expect(notified, 1);
 
@@ -141,7 +150,7 @@ void main() {
     expect(identical(first, second), isFalse);
   });
 
-  test('provider 之间通过工厂 ref 建立依赖', () {
+  test('provider 之间通过工厂 ref 建立依赖', () async {
     final leafTrigger = ValueNotifierRef(0);
     final leaf = InstanceCreator<int>((ref) => leafTrigger.watch(ref));
     final derived = InstanceCreator<int>((ref) => leaf.watch(ref) * 10);
@@ -150,10 +159,11 @@ void main() {
     expect(derived.watch(ref), 0);
 
     leafTrigger.value = 2;
+    await settle();
     expect(derived.watch(anon()), 20);
   });
 
-  test('带回调的读者会收到重建通知', () {
+  test('带回调的读者会收到重建通知', () async {
     final creator = newDerived();
 
     var notified = 0;
@@ -162,11 +172,39 @@ void main() {
 
     // Same object: the comparison swallows the rebuild, the reader stays quiet.
     trigger.value = 1;
+    await settle();
     expect(notified, 0);
 
     // A real change reaches the reader as well.
     cached = Object();
     trigger.value = 2;
+    await settle();
     expect(notified, 1);
+  });
+
+  test('同一轮多次依赖变化只重建一次', () async {
+    final a = ValueNotifierRef(0);
+    final b = ValueNotifierRef(0);
+    var builds = 0;
+    final creator = InstanceCreator<int>((ref) {
+      builds++;
+      return a.watch(ref) + b.watch(ref);
+    });
+    var notified = 0;
+    final ref = Ref(onChanged: () => notified++);
+
+    expect(creator.watch(ref), 0);
+    expect(builds, 1);
+
+    a.value = 1;
+    b.value = 2;
+    a.value = 3;
+    expect(builds, 1, reason: 'rebuild waits for the microtask');
+    expect(notified, 0);
+
+    await settle();
+    expect(builds, 2);
+    expect(notified, 1);
+    expect(creator.watch(anon()), 5);
   });
 }

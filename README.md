@@ -30,7 +30,7 @@ import 'package:flutter_nop/router.dart';      // router
 ### 1. A counter with a node and `.ns`
 
 ```dart
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_nop/flutter_nop.dart';
 
 final count = 0.val; // AV<int> (ValueNotifierRef<int>)
@@ -147,7 +147,7 @@ watches it; after the last owner leaves it is disposed at the end of the turn
 `MaterialApp.router` directly:
 
 ```dart
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_nop/router.dart';
 
 final router = NRouter(rootPage: appRoutes); // appRoutes: NPageMain
@@ -525,7 +525,7 @@ InstanceManager.refresh();                    // rebuild every live instance
 Hand-written page tree:
 
 ```dart
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_nop/router.dart';
 
 final appRoutes = NPageMain(

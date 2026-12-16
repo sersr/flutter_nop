@@ -171,7 +171,26 @@ final class _ProviderInstance<T, P> extends _Slot<T, P>
   /// The factory receives typed params, so the node's own ref carries them.
   @override
   RefParams<P> createChildRef() {
-    return RefParams(onChanged: handleInvalidated, params: params);
+    return RefParams(onChanged: _scheduleRecreate, params: params);
+  }
+
+  var _recreateScheduled = false;
+
+  /// Upstream dependency changed. Changes in the same turn coalesce into one
+  /// rebuild on the next microtask; with no reader left, drop right away.
+  void _scheduleRecreate() {
+    if (_closed) return;
+    if (hasNoDependents) {
+      handleInvalidated();
+      return;
+    }
+    if (_recreateScheduled) return;
+    _recreateScheduled = true;
+    scheduleMicrotask(() {
+      _recreateScheduled = false;
+      if (_closed) return;
+      handleInvalidated();
+    });
   }
 
   @override

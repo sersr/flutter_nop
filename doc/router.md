@@ -51,7 +51,7 @@ Contents: [1 model](#1-model) · [2 route tree](#2-route-tree) ·
 Hand-written tree:
 
 ```dart
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_nop/router.dart';
 
 RouteQueueEntryPage buildPage(RouteQueueEntry entry, Widget child) {
@@ -506,7 +506,7 @@ or create a page whose `key` is `entry.pageKey`.
 ## 10. Full example
 
 ```dart
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_nop/router.dart';
 
 void main() {

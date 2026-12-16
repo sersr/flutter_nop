@@ -210,6 +210,7 @@ void main() {
 
     source.value = 5;
     await tester.pump();
+    await tester.pump();
     expect(created, 2, reason: 'the held edge should rebuild the provider');
     expect(find.text('5'), findsOneWidget);
 
@@ -270,6 +271,7 @@ void main() {
     expect(builds, 1);
 
     source.value = 3;
+    await tester.pump();
     await tester.pump();
     expect(find.text('3'), findsOneWidget);
     expect(

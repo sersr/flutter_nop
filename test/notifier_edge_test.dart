@@ -9,7 +9,7 @@ final _reader = Ref();
 Ref reader() => _reader;
 
 void main() {
-  test('工厂里 mount(ref) 建边，裸 .value 不建边', () {
+  test('工厂里 mount(ref) 建边，裸 .value 不建边', () async {
     final trigger = ValueNotifierRef(0);
     var created = 0;
     final creator = InstanceCreator<int>((ref) {
@@ -22,6 +22,7 @@ void main() {
     expect(created, 1);
 
     trigger.value = 1;
+    await Future<void>.delayed(Duration.zero);
     expect(created, 2, reason: '`mount(ref)` inside a factory subscribes');
     expect(creator.watch(reader()), 1);
   });
@@ -42,7 +43,7 @@ void main() {
     expect(creator.watch(reader()), 0);
   });
 
-  test('mount(ref) 建边，依赖变更重建', () {
+  test('mount(ref) 建边，依赖变更重建', () async {
     final trigger = ValueNotifierRef(0);
     var created = 0;
     final creator = InstanceCreator<int>((ref) {
@@ -54,6 +55,7 @@ void main() {
     expect(creator.watch(ref), 0);
 
     trigger.value = 1;
+    await Future<void>.delayed(Duration.zero);
     expect(created, 2);
     expect(creator.watch(reader()), 1);
   });

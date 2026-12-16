@@ -29,6 +29,9 @@ void main() {
     expect(created, 1);
 
     notifier.value = 1;
+    // Dependency rebuilds are coalesced into a microtask; the first pump
+    // drains it and the second draws the element it rebuilt.
+    await tester.pump();
     await tester.pump();
     expect(created, 2, reason: 'provider should rebuild');
     expect(find.text('1'), findsOneWidget);
@@ -58,6 +61,7 @@ void main() {
     expect(created, 1);
 
     notifier.value = 1;
+    await tester.pump();
     await tester.pump();
     expect(find.text('1'), findsOneWidget);
 
