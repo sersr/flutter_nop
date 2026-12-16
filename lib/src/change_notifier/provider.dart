@@ -376,7 +376,7 @@ mixin _InstanceSlotMixin<T, P> on _Slot<T, P> {
   /// dropped when the slot itself closes.
   ///
   /// It runs the same steps for both paths — detach the back-pointer, close
-  /// the [StrongNotifierMixin] ref, run `onDispose`, then drop the read edges
+  /// the [RefKeeperMixin] ref, run `onDispose`, then drop the read edges
   /// the object kept through [ProviderBase.selfRef].
   void _retire(ProviderBase instance) {
     instance._slot = null;

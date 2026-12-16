@@ -258,7 +258,7 @@ What that means in practice:
   (`onDispose`, `close`, its own `ref`) and only drops anything else; a node slot
   drops it either way;
 - `ProviderBase` is **not** a node (`StrongProviderBase` is the one that adds
-  `StrongNotifierMixin`): it keeps the rebuild lifecycle, `onInit`/`onDispose`,
+  `RefKeeperMixin`): it keeps the rebuild lifecycle, `onInit`/`onDispose`,
   and the close path.
 
 ### Reading a provider

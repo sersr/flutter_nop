@@ -1,6 +1,6 @@
 part of 'notifier_scope.dart';
 
-abstract class StrongProviderBase with ProviderBase, StrongNotifierMixin {
+abstract class StrongProviderBase with ProviderBase, RefKeeperMixin {
   @override
   void _disposeInner() {
     close();

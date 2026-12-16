@@ -139,30 +139,31 @@ class ValueNotifierRef<T extends Object?>
   }
 }
 
-/// Keeps one ref per notifier, for as long as the notifier itself lives.
+/// Keeps one ref so the provider slot it read stays alive until [close].
 ///
-/// The ref handed here comes from `InstanceCreator.ref()` and belongs to the
-/// notifier: its owner is the notifier, so the provider stores the notifier
-/// weakly and a change reaches it through [ChangeNotifier.notifyListeners].
-/// [close] drops the ref, which is what lets the provider close.
+/// The ref comes from the `InstanceCreator.ref()` extension. Attaching it to
+/// the slot registers a reader; the slot holds that reader weakly, so keeping
+/// the ref here is what keeps the edge (and the cached instance) alive. [close]
+/// disposes the ref, detaches the edge, and lets the slot close.
 ///
-/// Only the first ref is kept. Later reads keep nothing, so their edge goes
-/// away with the ref and the provider never gains a second entry.
-mixin StrongNotifierMixin {
+/// Only the first ref is kept. A later `.ref()` sees the kept ref, attaches no
+/// second edge, and returns the instance already on the slot.
+mixin RefKeeperMixin {
   Ref? _ref;
 
-  /// Declared here so the ref built for this notifier can ring it; the concrete
-  /// classes get the implementation from [ChangeNotifier].
-  void notifyListeners();
-
-  /// Whether this notifier is already closed. A closed one keeps nothing, so a
+  /// Whether this object is already closed. A closed one keeps nothing, so a
   /// ref handed to it afterwards is not stored.
   bool get isClosed;
 
-  /// Keeps [ref] when nothing is kept yet.
-  void _addStrong(Ref ref) {
-    if (isClosed) return;
-    _ref ??= ref;
+  bool get _hasRef => _ref != null;
+
+  /// Keeps [ref] when nothing is kept yet and the object is open.
+  void _keepRef(Ref ref) {
+    if (isClosed || _ref != null) {
+      ref.dispose();
+      return;
+    }
+    _ref = ref;
   }
 
   /// Drops the kept ref, which detaches the edge it registered.
@@ -175,7 +176,7 @@ mixin StrongNotifierMixin {
 /// A [ValueNotifier] that holds on to the provider instance it reads, until it
 /// is disposed.
 class StrongValueNotifier<T extends Object?> extends ValueNotifier<T>
-    with StrongNotifierMixin {
+    with RefKeeperMixin {
   new(super._value);
 
   var _closed = false;
@@ -204,31 +205,43 @@ Timer _armWeakRetry<T>(
   });
 }
 
-extension StrongValueNotifierExt<T extends StrongNotifierMixin, P>
+extension StrongValueNotifierExt<T extends RefKeeperMixin, P>
     on InstanceCreator<T> {
   /// Reads the notifier and lets it keep the edge, so the instance stays in the
   /// cache until the notifier closes.
+  ///
+  /// Once a ref is kept, later calls return the cached notifier without
+  /// attaching another edge.
   T ref({String? group, Object? key}) {
     final slot = _slotFor(group, null, key);
-    final Ref ref = Ref();
-    final v = slot.get(ref);
-    v._addStrong(ref);
+    final v = slot.value;
+    if (!v.isClosed && !v._hasRef) {
+      final ref = Ref();
+      v._keepRef(ref);
+      slot.get(ref);
+    }
     return v;
   }
 }
 
 extension StrongValueNotifierParamsExt<
-  T extends StrongNotifierMixin,
+  T extends RefKeeperMixin,
   P extends Object
 >
     on InstanceCreatorParams<T, P> {
   /// Reads the notifier for [params] and lets it keep the edge, so the instance
   /// stays in the cache until the notifier closes.
+  ///
+  /// Once a ref is kept, later calls return the cached notifier without
+  /// attaching another edge.
   T ref(P params, {String? group, Object? key, Object? info}) {
     final slot = _slotFor(group, params, key);
-    final Ref ref = Ref();
-    final v = slot.get(ref);
-    v._addStrong(ref);
+    final v = slot.value;
+    if (!v.isClosed && !v._hasRef) {
+      final ref = Ref();
+      v._keepRef(ref);
+      slot.get(ref);
+    }
     return v;
   }
 }
