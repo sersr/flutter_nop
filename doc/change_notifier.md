@@ -180,8 +180,8 @@ takes a `T Function(P params)` factory and keys the cache by `(group, key ?? par
 ### Normal and shared creators
 
 - `PageInstanceCreator(...)` keeps its cache in the reading `PageScope`. Each
-  page that wraps its subtree in a `ProviderContainer` or `PageScopeHost` gets
-  its own instance, disposed when that scope is disposed.
+  page that wraps its subtree in a `ProviderContainer` gets its own instance,
+  disposed when that scope is disposed.
 - `PageInstanceCreator.shared(...)` shares one instance across every
   `PageScope` that reads it. Each reading scope holds a lease; the last release
   disposes the shared host scope and removes the cache entry. The same rules
@@ -272,19 +272,19 @@ ProviderContainer(
 )
 ```
 
-`PageScopeHost` does the same for a subtree inside an existing stateful widget.
-Its `PageScopeProvider` sits below the host widget, so a state class's own
-`this.context` is above the provider; put the stateful view inside the host's
-builder when it needs `context.pageScope` or `watch(context)`.
-
 `context.pageScope` returns the nearest scope, and
 `context.readPage(creator)` / `context.readPageParams(creator, params)` read
 from it without subscribing.
 
+Scopes are also weakly registered on their nearest ancestor `NavigatorState`
+and disposed with their host widget. When a context has no `PageScopeProvider`
+above it, such as an overlay dialog route pushed on a nested navigator,
+`pageScope` falls back to the nearest live registered scope on that navigator
+or its root navigator.
+
 The router wraps every route entry in a `ProviderContainer`, so pages have a
 route-level `PageScope` by default. An app root may add another
-`ProviderContainer`; `PageScopeHost` gives a single page or modal its own
-scope when it needs a shorter lifetime.
+`ProviderContainer` for a longer-lived scope.
 
 ### Internal reads
 
@@ -352,7 +352,7 @@ scope carries the bucket down.
 - A derived `NotifierRef` has no owner: call `dispose()` when the object that
   declared it goes away, or its edges and retry timer outlive it.
 - `provider.watch(context)` requires a `PageScope` above the context. Wrap the
-  page in `ProviderContainer` or `PageScopeHost`; otherwise reading throws
+  page in `ProviderContainer`; otherwise reading throws
   instead of silently creating an unmanaged provider.
 - `PageInstanceCreator.shared` releases only when the last reading page scope
   is disposed. Do not read a shared creator with a long-lived root scope if the

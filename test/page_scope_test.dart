@@ -76,7 +76,7 @@ void main() {
     expect(events, ['notifier:dispose', 'late']);
   });
 
-  testWidgets('PageScopeHost disposes owned objects when the page leaves', (
+  testWidgets('ProviderContainer disposes owned objects when the page leaves', (
     tester,
   ) async {
     final events = <String>[];
@@ -85,11 +85,13 @@ void main() {
     );
 
     await tester.pumpWidget(
-      PageScopeHost(
-        builder: (context, scope) {
-          creator.read(scope);
-          return const SizedBox();
-        },
+      ProviderContainer(
+        child: Builder(
+          builder: (context) {
+            creator.read(context.pageScope);
+            return const SizedBox();
+          },
+        ),
       ),
     );
     expect(events, isEmpty);
@@ -132,6 +134,111 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     expect(scope.isDisposed, isTrue);
     expect(events, ['dispose:97', 'dispose:7']);
+  });
+
+  testWidgets('overlay route falls back to the page scope through navigator', (
+    tester,
+  ) async {
+    final events = <String>[];
+    final creator = PageInstanceCreator<_Controller>(
+      () => _Controller(9, events),
+    );
+    late BuildContext pageContext;
+    late BuildContext dialogContext;
+
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Navigator(
+          onGenerateRoute: (_) => PageRouteBuilder(
+            pageBuilder: (context, animation, secondaryAnimation) {
+              return ProviderContainer(
+                child: Builder(
+                  builder: (context) {
+                    pageContext = context;
+                    return const SizedBox();
+                  },
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+
+    final pageScope = pageContext.pageScope;
+    final controller = pageContext.readPage(creator);
+
+    Navigator.of(pageContext).push(
+      PageRouteBuilder(
+        pageBuilder: (context, animation, secondaryAnimation) {
+          dialogContext = context;
+          return const SizedBox();
+        },
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(PageScope.maybeOf(dialogContext), same(pageScope));
+    expect(dialogContext.maybePageScope, same(pageScope));
+    expect(identical(dialogContext.readPage(creator), controller), isTrue);
+
+    await tester.pumpWidget(const SizedBox());
+    expect(pageScope.isDisposed, isTrue);
+    expect(events, ['dispose:9']);
+  });
+
+  testWidgets('nested navigator overlay falls back through the root navigator', (
+    tester,
+  ) async {
+    late BuildContext pageContext;
+    late BuildContext dialogContext;
+    final nestedKey = GlobalKey<NavigatorState>();
+
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Navigator(
+          onGenerateRoute: (_) => PageRouteBuilder(
+            pageBuilder: (context, animation, secondaryAnimation) {
+              return ProviderContainer(
+                child: Builder(
+                  builder: (context) {
+                    pageContext = context;
+                    return Navigator(
+                      key: nestedKey,
+                      onGenerateRoute: (_) => PageRouteBuilder(
+                        pageBuilder: (context, animation, secondaryAnimation) {
+                          return const SizedBox();
+                        },
+                      ),
+                    );
+                  },
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+
+    final pageScope = pageContext.pageScope;
+    nestedKey.currentState!.push(
+      PageRouteBuilder(
+        pageBuilder: (context, animation, secondaryAnimation) {
+          dialogContext = context;
+          return const SizedBox();
+        },
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    expect(PageScope.maybeOf(dialogContext), same(pageScope));
+
+    await tester.pumpWidget(const SizedBox());
+    expect(pageScope.isDisposed, isTrue);
   });
 
   test('shared creators ref-count across page scopes', () {

@@ -13,8 +13,38 @@ final class PageScope {
 
   final String? debugLabel;
 
+  static final _scopesByNavigator = Expando<List<WeakReference<PageScope>>>();
+
+  static void _registerScope(BuildContext context, PageScope scope) {
+    final navigator = context.findAncestorStateOfType<NavigatorState>();
+    if (navigator == null) return;
+    (_scopesByNavigator[navigator] ??= <WeakReference<PageScope>>[]).add(
+      WeakReference(scope),
+    );
+    scope._registeredNavigators.add(navigator);
+  }
+
   static PageScope? maybeOf(BuildContext context) {
-    return PageScopeProvider.maybeOf(context);
+    final scope = PageScopeProvider.maybeOf(context);
+    if (scope != null) return scope;
+    final navigator = context.findAncestorStateOfType<NavigatorState>();
+    if (navigator == null) return null;
+    final fallback = _scopeFromNavigator(navigator);
+    if (fallback != null) return fallback;
+    final rootNavigator = context.findRootAncestorStateOfType<NavigatorState>();
+    if (rootNavigator == null || rootNavigator == navigator) return null;
+    return _scopeFromNavigator(rootNavigator);
+  }
+
+  static PageScope? _scopeFromNavigator(NavigatorState navigator) {
+    final scopes = _scopesByNavigator[navigator];
+    if (scopes == null) return null;
+    for (var i = scopes.length - 1; i >= 0; i--) {
+      final target = scopes[i].target;
+      if (target == null || target.isDisposed) continue;
+      return target;
+    }
+    return null;
   }
 
   static PageScope of(BuildContext context) {
@@ -32,6 +62,7 @@ final class PageScope {
   final _disposers = <void Function()>[];
   final _sharedLeases = <_SharedEntry>{};
   final _disposedValues = Set<Object>.identity();
+  final _registeredNavigators = <NavigatorState>[];
   var _disposed = false;
 
   bool get isDisposed => _disposed;
@@ -101,6 +132,16 @@ final class PageScope {
     }
     _sharedLeases.clear();
     _disposedValues.clear();
+    for (final navigator in _registeredNavigators) {
+      _unregisterScopeFrom(navigator, this);
+    }
+    _registeredNavigators.clear();
+  }
+
+  static void _unregisterScopeFrom(NavigatorState navigator, PageScope scope) {
+    _scopesByNavigator[navigator]?.removeWhere(
+      (entry) => identical(entry.target, scope),
+    );
   }
 
   void _ensureActive() {
@@ -166,9 +207,7 @@ class PageScopeProvider extends InheritedWidget {
   final PageScope scope;
 
   static PageScope? maybeOf(BuildContext context) {
-    return context
-        .getInheritedWidgetOfExactType<PageScopeProvider>()
-        ?.scope;
+    return context.getInheritedWidgetOfExactType<PageScopeProvider>()?.scope;
   }
 
   static PageScope of(BuildContext context) {
@@ -294,20 +333,10 @@ final class PageInstanceCreatorParams<T extends Object, P extends Object> {
   bool get isShared => _shared;
 
   T watch(BuildContext context, P params, {Object? group, Object? key}) {
-    return read(
-      PageScope.of(context),
-      params,
-      group: group,
-      key: key,
-    );
+    return read(PageScope.of(context), params, group: group, key: key);
   }
 
-  T watchProvider(
-    ProviderBase owner,
-    P params, {
-    Object? group,
-    Object? key,
-  }) {
+  T watchProvider(ProviderBase owner, P params, {Object? group, Object? key}) {
     final scope = owner._pageScope;
     if (scope == null) {
       throw StateError(
@@ -351,39 +380,5 @@ final class PageInstanceCreatorParams<T extends Object, P extends Object> {
     if (!_shared) return scope.value<T>(this, cacheKey);
     scope._ensureActive();
     return _sharedValues[cacheKey]?.value as T?;
-  }
-}
-
-/// Creates a [PageScope] for the lifetime of this widget and disposes it when
-/// the widget leaves the tree.
-class PageScopeHost extends StatefulWidget {
-  const PageScopeHost({
-    super.key,
-    this.debugLabel,
-    required this.builder,
-  });
-
-  final String? debugLabel;
-  final Widget Function(BuildContext context, PageScope scope) builder;
-
-  @override
-  State<PageScopeHost> createState() => _PageScopeHostState();
-}
-
-class _PageScopeHostState extends State<PageScopeHost> {
-  late final PageScope _scope = PageScope(debugLabel: widget.debugLabel);
-
-  @override
-  void dispose() {
-    _scope.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return PageScopeProvider(
-      scope: _scope,
-      child: Builder(builder: (context) => widget.builder(context, _scope)),
-    );
   }
 }

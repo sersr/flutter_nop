@@ -16,6 +16,12 @@ class _ProviderContainerState extends State<ProviderContainer> {
   final _pageScope = PageScope(debugLabel: 'ProviderContainer');
 
   @override
+  void initState() {
+    super.initState();
+    PageScope._registerScope(context, _pageScope);
+  }
+
+  @override
   void dispose() {
     _pageScope.dispose();
     super.dispose();

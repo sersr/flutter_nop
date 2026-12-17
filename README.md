@@ -265,7 +265,7 @@ Widget build(BuildContext context) {
 ```
 
 ```dart
-// RIGHT: wrap the page/subtree in a ProviderContainer or PageScopeHost, or use
+// RIGHT: wrap the page/subtree in a ProviderContainer, or use
 // a router page (routes are wrapped automatically).
 ProviderContainer(
   child: Builder(

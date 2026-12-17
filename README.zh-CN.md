@@ -254,7 +254,7 @@ Widget build(BuildContext context) {
 ```
 
 ```dart
-// 正确：在页面/子树外包 ProviderContainer 或 PageScopeHost，或使用路由页面
+// 正确：在页面/子树外包 ProviderContainer，或使用路由页面
 // （路由会自动包 ProviderContainer）。
 ProviderContainer(
   child: Builder(
