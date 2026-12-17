@@ -46,4 +46,25 @@ void main() {
 
     doubled.dispose();
   });
+
+  test('ChangeNotifierRef 转发父通知并在 dispose 后解绑', () {
+    final source = _TestNotifier();
+    final node = ChangeNotifierRef(source);
+    var changed = 0;
+    final ref = Ref(onChanged: () => changed++);
+
+    expect(node.watchRef(ref), same(source));
+
+    source.bump();
+    expect(changed, 1);
+
+    node.dispose();
+    source.bump();
+    expect(changed, 1);
+    ref.dispose();
+  });
+}
+
+final class _TestNotifier extends ChangeNotifier {
+  void bump() => notifyListeners();
 }

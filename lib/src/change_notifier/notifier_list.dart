@@ -19,10 +19,6 @@ extension type NotifierList<E>(ValueListenableRefMixin<List<E>> target)
     return target.value;
   }
 
-  void notify() {
-    target.notifyListeners();
-  }
-
   int get length => value.length;
 
   set length(int newLength) {

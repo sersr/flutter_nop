@@ -34,7 +34,7 @@ forms name the reader directly:
 | `node.value` | the value | yes — inside an element build only |
 | `node.watch(context)` | the value | yes — the element is the reader |
 | `node.watchRef(ref)` | the value | yes — the ref is the reader |
-| `watchNotifier(notifier)` / `watchNode(node)` | the value / the instance | yes — the notifier or node is the reader |
+| `watchNotifier(notifier)` | the value / the instance | yes — the notifier is the reader |
 | `creator.watch(context)` / `creator.watchProvider(owner)` | the provider instance | yes — reads from the page scope |
 
 `watch` entry points are typed by owner, and each method records exactly that
@@ -144,10 +144,12 @@ the cached value, so use `valueAsync` when the fresh one is needed now.
 An owner must call `dispose()` on a standalone derived node: it holds edges on
 everything it read and, for the async one, up to one timer.
 
-`MultiNotifierRef<T, P>` is the keyed multi-instance form of `NotifierRef`. Each
+`MultiNotifierRef<T, P>` is the keyed multi-instance form of `NotifierRef`, and
+`MultiNotifierRefAsync<T, P>` is the async form of the same. Each
 `(group, key ?? params)` gets its own node; when the last dependency leaves,
 release is scheduled in a microtask so an element rebuild that is about to
-re-attach does not lose the node.
+re-attach does not lose the node. The async form's `watch` returns the cached
+value and `valueAsync` returns the fresh future.
 
 ## 4. Providers
 
@@ -303,11 +305,11 @@ ref.invalidate();     // notify the ref's own listeners and onChanged
 `onChanged`; it never reaches providers this ref read — a read is only an edge
 the provider uses to push changes back.
 
-A node tells its owners by type in `RefListenableMixin._invalidate`:
+A node calls `invalidateDependents()` to tell its owners; the dispatch by type
+happens in `RefListenableMixin._invalidate`:
 
 | owner | what happens |
 | --- | --- |
-| `RefNodeMixin` (a node's `childRef`) | `handleInvalidated()` |
 | `Element` / `State` (mounted) | `markNeedsBuild()` |
 | `Rebuildable` (mounted) | `markNeedsBuild()` |
 | `Ref` | `invalidate()` → listeners + `onChanged` |

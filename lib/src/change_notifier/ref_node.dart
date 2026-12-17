@@ -19,7 +19,7 @@ mixin RefNodeMixin<R extends Ref> on RefListenableMixin {
 
   /// A node this one read has changed. A notifier layer overrides it to
   /// schedule a recompute.
-  void handleInvalidated() => markNeedsRecreate();
+  void handleInvalidated() => invalidateDependents();
 
   /// Pushes the node's output out again, with nothing upstream having changed.
   ///

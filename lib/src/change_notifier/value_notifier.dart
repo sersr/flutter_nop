@@ -3,8 +3,7 @@ part of 'notifier_scope.dart';
 class ValueListenableRef<T>
     with
         RefListenableMixin,
-        RefNodeMixin<Ref>,
-        NotifierRefMixin,
+        ChangeNotifierRefBase<T>,
         ValueListenableRefMixin<T> {
   new _(this.parent) {
     _listen();
@@ -37,7 +36,7 @@ class ValueListenableRef<T>
 
   void _listen() {
     try {
-      parent.addListener(notifyListeners);
+      parent.addListener(notify);
     } catch (e) {
       if (noplogEnabled) {
         nopLog.w(e);
@@ -65,7 +64,8 @@ class ValueListenableRef<T>
 
   @override
   void dispose() {
-    parent.removeListener(notifyListeners);
+    if (_closed) return;
+    parent.removeListener(notify);
     super.dispose();
   }
 }
@@ -82,7 +82,8 @@ class ValueNotifierRefDelegate<T> extends ValueListenableRef<T> {
   }
 }
 
-mixin ValueListenableRefMixin<T> on RefListenableMixin, NotifierRefMixin {
+mixin ValueListenableRefMixin<T>
+    on RefListenableMixin, ChangeNotifierRefBase<T> {
   T get value {
     _autoHold();
     return readValue();
@@ -90,6 +91,51 @@ mixin ValueListenableRefMixin<T> on RefListenableMixin, NotifierRefMixin {
 
   set value(T v) {}
 
+  /// Publishes the current value to every dependent.
+  void notify() => invalidateDependents();
+}
+
+class ValueNotifierRef<T extends Object?>
+    with
+        RefListenableMixin,
+        ChangeNotifierRefBase<T>,
+        ValueListenableRefMixin<T> {
+  new(this._value);
+
+  T _value;
+  @override
+  T get value {
+    _autoHold();
+    return _value;
+  }
+
+  @override
+  T readValue() => _value;
+
+  @override
+  set value(T v) {
+    if (_value == v) return;
+
+    _value = v;
+    notify();
+  }
+}
+
+/// Arms a retry on a [WeakReference] alone.
+///
+/// The callback is created by a top-level function so it captures nothing but
+/// its parameters: a closure written inline in a method of the node can share
+/// that method's (or the async caller's) context and keep the node alive.
+Timer _armWeakRetry<T>(
+  Duration duration,
+  WeakReference<NotifierScopeRefMixin<T>> self,
+) {
+  return Timer(duration, () {
+    if (self.target case final node?) node._recompute();
+  });
+}
+
+mixin ChangeNotifierRefBase<T> on RefListenableMixin {
   /// The value, read without subscribing anything.
   ///
   /// `value` is not usable for this: its getter runs [_autoHold], so calling it
@@ -97,8 +143,8 @@ mixin ValueListenableRefMixin<T> on RefListenableMixin, NotifierRefMixin {
   /// record exactly the ref it was given and nothing else.
   T readValue();
 
-  /// Publish a new value: watched elements first, then the dependents.
-  void notify() => notifyListeners();
+  /// Pushes the node's output out again, with nothing upstream having changed.
+  void refresh() => invalidateDependents();
 
   /// Reads the value and records an edge to [context], ignoring the scope that
   /// is reading right now.
@@ -119,50 +165,50 @@ mixin ValueListenableRefMixin<T> on RefListenableMixin, NotifierRefMixin {
     return readValue();
   }
 
-  /// Reads the value and records an edge to [node].
-  T watchNode(RefNodeMixin<Ref> node) {
-    _watchNode(node);
-    return readValue();
+  var _closed = false;
+  void dispose() {
+    if (_closed) return;
+    _closed = true;
   }
+
+  @override
+  bool get isClosed => _closed;
+
+  @override
+  void onDependentsChanged() {}
+
+  @override
+  void onNoDependents() {}
+
+  @override
+  void onTempRead() {}
 }
 
-class ValueNotifierRef<T extends Object?>
-    with
-        RefListenableMixin,
-        RefNodeMixin<Ref>,
-        NotifierRefMixin,
-        ValueListenableRefMixin<T> {
-  new(this._value);
+class ChangeNotifierRef<P extends Listenable>
+    with RefListenableMixin, ChangeNotifierRefBase<P> {
+  new(this.parent) {
+    _listen();
+  }
 
-  T _value;
+  final P parent;
+
   @override
-  T get value {
-    _autoHold();
-    return _value;
+  P readValue() => parent;
+
+  void _listen() {
+    try {
+      parent.addListener(invalidateDependents);
+    } catch (e) {
+      if (noplogEnabled) {
+        nopLog.w(e);
+      }
+    }
   }
 
   @override
-  T readValue() => _value;
-
-  @override
-  set value(T v) {
-    if (_value == v) return;
-
-    _value = v;
-    notifyListeners();
+  void dispose() {
+    if (_closed) return;
+    super.dispose();
+    parent.removeListener(invalidateDependents);
   }
-}
-
-/// Arms a retry on a [WeakReference] alone.
-///
-/// The callback is created by a top-level function so it captures nothing but
-/// its parameters: a closure written inline in a method of the node can share
-/// that method's (or the async caller's) context and keep the node alive.
-Timer _armWeakRetry<T>(
-  Duration duration,
-  WeakReference<NotifierScopeRefMixin<T>> self,
-) {
-  return Timer(duration, () {
-    if (self.target case final node?) node._recompute();
-  });
 }

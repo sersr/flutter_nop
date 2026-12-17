@@ -37,7 +37,7 @@ final class Ref with ChangeNotifier {
 
   /// Drops every dependency edge but keeps the ref open.
   ///
-  /// Used before a recreate: the providers stay alive and are read again while
+  /// Used before a rebuild: the providers stay alive and are read again while
   /// rebuilding, so the edges are rebuilt from scratch.
   void _detachProviders() {
     final providers = _providers;
@@ -179,8 +179,6 @@ mixin RefListenableMixin {
 
   void _watchNotifier(ChangeNotifier notifier) => _mount(notifier);
 
-  void _watchNode(RefNodeMixin<Ref> node) => _mount(node);
-
   /// Registers [reader] as reading this node.
   ///
   /// [reader] is a typed owner: an element context, a ref, a notifier, or a
@@ -239,9 +237,11 @@ mixin RefListenableMixin {
     onDependentsChanged();
   }
 
-  void markNeedsRecreate() {
-    // Nobody is registered: there is nobody to tell. A node that keeps state
-    // reports this so it can drop or defer dropping cached work.
+  /// Invalidates every registered dependent.
+  ///
+  /// When nobody is registered there is nobody to tell; [onNoDependents] still
+  /// runs so a stateful node can drop or defer cached work.
+  void invalidateDependents() {
     if (hasNoDependents) {
       onNoDependents();
       return;
@@ -264,8 +264,6 @@ mixin RefListenableMixin {
   void _invalidate(Object key, Object target) {
     try {
       switch (target) {
-        case RefNodeMixin<Ref> node:
-          node.handleInvalidated();
         case Element element when element.mounted:
           element.markNeedsBuild();
         case State state when state.mounted:
@@ -309,8 +307,9 @@ mixin Rebuildable {
 
 /// A ref that also carries typed params.
 ///
-/// `PageInstanceCreatorParams` and `MultiNotifierRef` pass this to their
-/// factories, so the ref holds both the edge and the params it was built with.
+/// `PageInstanceCreatorParams`, `MultiNotifierRef` and `MultiNotifierRefAsync`
+/// pass this to their factories, so the ref holds both the edge and the params
+/// it was built with.
 final class RefParams<P> extends Ref {
   new({super.onChanged, required this.params, super.debugLabel});
 

@@ -4,19 +4,9 @@ mixin NotifierRefMixin on RefNodeMixin<Ref> {
   @override
   Ref createChildRef() => Ref(onChanged: handleInvalidated);
 
-  /// The value changed: rebuild the elements watching it first, then walk the
-  /// dependents.
-  ///
-  /// Deliberately not routed through [Ref.invalidate]: that one ends in
-  /// `onChanged` -> [handleInvalidated], and a notifier that re-enters its own
-  /// dirty path on every publish (`NotifierRef` recomputing) would never settle.
-  void notifyListeners() {
-    markNeedsRecreate();
-  }
-
   /// Publishes the current value again, without touching the value itself.
   @override
-  void refresh() => notifyListeners();
+  void refresh() => invalidateDependents();
 
   void dispose() {
     if (_closed) return;
@@ -47,9 +37,8 @@ mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
 
   /// An upstream this node read has changed: mark dirty and queue a recompute.
   ///
-  /// This is only the inbound half. Publishing to the node's own readers is
-  /// [NotifierRefMixin.notifyListeners]' job, which runs after the recompute and
-  /// goes through [markNeedsRecreate] like any other node.
+  /// This is only the inbound half. Publishing to the node's own readers goes
+  /// through [RefListenableMixin.invalidateDependents] like any other node.
   ///
   /// A node that is already dirty swallows the change: either a recompute is
   /// queued already, or the node is in its error state — a failure leaves
@@ -189,7 +178,7 @@ mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
         _isDirty = false;
       }
       _completeValue(_value ?? value as T);
-      notifyListeners();
+      invalidateDependents();
     } catch (e, s) {
       if (gen == _generation) {
         _setError();
@@ -218,7 +207,7 @@ mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
         _error = null;
         _completeValue(value);
       }
-      notifyListeners();
+      invalidateDependents();
       return value;
     } catch (e, s) {
       if (gen == _generation) {
@@ -268,12 +257,6 @@ mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
   /// Reads the value and records an edge to [notifier].
   T? watchNotifier(ChangeNotifier notifier) {
     _watchNotifier(notifier);
-    return _readWatchValue();
-  }
-
-  /// Reads the value and records an edge to [node].
-  T? watchNode(RefNodeMixin<Ref> node) {
-    _watchNode(node);
     return _readWatchValue();
   }
 
@@ -328,7 +311,7 @@ class NotifierRefAsync<T>
             _value = v;
             _error = null;
             _isDirty = false;
-            notifyListeners();
+            invalidateDependents();
             _completeValue(v);
           }
         },
@@ -400,12 +383,6 @@ class NotifierRef<T>
   @override
   T watchNotifier(ChangeNotifier notifier) {
     _watchNotifier(notifier);
-    return _readWatchValue();
-  }
-
-  @override
-  T watchNode(RefNodeMixin<Ref> node) {
-    _watchNode(node);
     return _readWatchValue();
   }
 

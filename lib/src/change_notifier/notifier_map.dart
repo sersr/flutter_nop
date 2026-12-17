@@ -15,10 +15,6 @@ extension type NotifierMap<K, V>(ValueListenableRefMixin<Map<K, V>> target)
     return target.value;
   }
 
-  void notify() {
-    target.notifyListeners();
-  }
-
   V? operator [](Object? key) {
     return value[key];
   }
