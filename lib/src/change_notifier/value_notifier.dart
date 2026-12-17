@@ -3,6 +3,7 @@ part of 'notifier_scope.dart';
 class ValueListenableRef<T>
     with
         RefListenableMixin,
+        CloseableMixin,
         ChangeNotifierRefBase<T>,
         ValueListenableRefMixin<T> {
   new _(this.parent) {
@@ -98,6 +99,7 @@ mixin ValueListenableRefMixin<T>
 class ValueNotifierRef<T extends Object?>
     with
         RefListenableMixin,
+        CloseableMixin,
         ChangeNotifierRefBase<T>,
         ValueListenableRefMixin<T> {
   new(this._value);
@@ -135,7 +137,7 @@ Timer _armWeakRetry<T>(
   });
 }
 
-mixin ChangeNotifierRefBase<T> on RefListenableMixin {
+mixin ChangeNotifierRefBase<T> on RefListenableMixin, CloseableMixin {
   /// The value, read without subscribing anything.
   ///
   /// `value` is not usable for this: its getter runs [_autoHold], so calling it
@@ -165,15 +167,6 @@ mixin ChangeNotifierRefBase<T> on RefListenableMixin {
     return readValue();
   }
 
-  var _closed = false;
-  void dispose() {
-    if (_closed) return;
-    _closed = true;
-  }
-
-  @override
-  bool get isClosed => _closed;
-
   @override
   void onDependentsChanged() {}
 
@@ -185,7 +178,7 @@ mixin ChangeNotifierRefBase<T> on RefListenableMixin {
 }
 
 class ChangeNotifierRef<P extends Listenable>
-    with RefListenableMixin, ChangeNotifierRefBase<P> {
+    with RefListenableMixin, CloseableMixin, ChangeNotifierRefBase<P> {
   new(this.parent) {
     _listen();
   }

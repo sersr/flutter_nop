@@ -1,23 +1,23 @@
 part of 'notifier_scope.dart';
 
-mixin NotifierRefMixin on RefNodeMixin<Ref> {
+mixin CloseableMixin {
+  void dispose() {
+    if (_closed) return;
+    _closed = true;
+  }
+
+  var _closed = false;
+
+  bool get isClosed => _closed;
+}
+
+mixin NotifierRefMixin on RefNodeMixin<Ref>, CloseableMixin {
   @override
   Ref createChildRef() => Ref(onChanged: handleInvalidated);
 
   /// Publishes the current value again, without touching the value itself.
   @override
   void refresh() => invalidateDependents();
-
-  void dispose() {
-    if (_closed) return;
-    _closed = true;
-    closeNode();
-  }
-
-  var _closed = false;
-
-  @override
-  bool get isClosed => _closed;
 
   @override
   void onDependentsChanged() {}
@@ -28,6 +28,13 @@ mixin NotifierRefMixin on RefNodeMixin<Ref> {
   /// A one-shot read tells a node nothing, so there is no object to drop.
   @override
   void onNoDependents() {}
+
+  @override
+  void dispose() {
+    if (isClosed) return;
+    super.dispose();
+    closeNode();
+  }
 }
 
 mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
@@ -269,6 +276,7 @@ class NotifierRefAsync<T>
     with
         RefListenableMixin,
         RefNodeMixin<Ref>,
+        CloseableMixin,
         NotifierRefMixin,
         NotifierScopeRefMixin<T> {
   new(this.builder, {this.retryDuration = const .new(seconds: 5)});
@@ -338,6 +346,7 @@ class NotifierRef<T>
     with
         RefListenableMixin,
         RefNodeMixin<Ref>,
+        CloseableMixin,
         NotifierRefMixin,
         NotifierScopeRefMixin<T> {
   new(this.builder, {this.retryDuration = const .new(seconds: 5)});
