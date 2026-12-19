@@ -14,8 +14,8 @@ flutter run -d macos   # or: flutter run -d chrome
 
 - `NRouter` with `nop_gen`: routes declared via `@RouterMain` / `RouterPage`
   (`@Param()` path params, `@Param.query()` query params), generated `Routes` /
-  `NavRoutes` actions, `goReplacement`, `pop(result)`, `popUntil`, `groupId`,
-  redirects, error routes, `popped` results, `RouteQueue` stack, and
+  `NavRoutes` actions, `goReplacement`, `pop(result)`, `popUntil`,
+  `RouterPage(requiredGroupId: true)` / `groupId`, redirects, error routes, `popped` results, `RouteQueue` stack, and
   `RouteQueueEntryStateMixin`.
 - `change_notifier`: `ValueNotifierRef` global state (`darkMode`), `AList` log
   store, derived `NotifierRef` (`logCount`), `.ns` / `watch(context)`.

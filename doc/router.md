@@ -111,31 +111,34 @@ one `NPage` per page, an `NRouter` getter and a `NavRoutes` class of
 `RouterAction` factories:
 
 ```dart
-// routes.dart
+// router.dart
+import 'package:flutter_nop/router.dart';
 import 'package:nop/nop.dart';
-import 'package:nop_annotations/nop_annotations.dart';
 
-part 'routes.g.dart';
+part 'router.g.dart';
 
 @RouterMain(
-  page: HomePage,
   restorationId: 'app',
-  classToNameReg: 'Page\$',
+  page: HomePage,
   pages: [
-    RouterPage(page: DetailPage),
-    RouterPage(page: SettingsPage),
+    RouterPage(name: 'detail', page: DetailPage, requiredGroupId: true),
+    RouterPage(name: 'settings', page: SettingsPage, requiredGroupId: true),
   ],
 )
-abstract class _Routes {}
+NRouter get appRouter => Routes.router;
 
 // main.dart
-Routes.init(restorationId: 'app'); // generated: creates NRouter + pages
+Routes.init(); // generated: creates NRouter + pages
 final router = Routes.router;
 ```
 
 `Routes.init` caches the instance; pass `newInstance: true` (and flush old
-state) when tests need a fresh router. `NavRoutes.detail(id: '42').go()` pushes
-the generated page.
+state) when tests need a fresh router. `RouterPage(requiredGroupId: true)`
+generates `NPage(useGroupId: true)` and makes `groupId` a required parameter on
+the generated `NavRoutes` method: pass `NPage.newGroupKey` for a per-entry
+group or an existing `entry.groupId` to share a group.
+`NavRoutes.detail(id: '42', groupId: NPage.newGroupKey).go()` pushes the
+generated page.
 
 ## 3. Creating the router
 
@@ -277,11 +280,12 @@ second time throws `StateError`. Create a new action for every navigation.
   created from a page); `entry.params` are path params and
   `entry.queryParams` are query params.
 - `entry.groupId` returns the explicit group id, or when the route sets
-  `useGroupId: true` (generated pages with `groupList`) a per-entry default
-  made from the route path and entry id. `entry.getGroup(Type)` returns the
-  group id only if `nPage.groupList` contains `Type`. Passing
-  `groupId: NPage.newGroupKey` asks for the per-entry default (the token itself
-  is not stored).
+  `useGroupId: true` (generated via `RouterPage(requiredGroupId: true)`) a
+  per-entry default made from the route path and entry id. Passing
+  `groupId: NPage.newGroupKey` resolves to that per-entry default (the token
+  itself is not stored); pass another entry's `groupId` to share a group.
+- `RouteQueueEntry.getGroup(context)` and `NRouter.getGroup(context)` return
+  the current route entry's `groupId`.
 - A redirected entry is completed; the returned entry is the redirected one.
 
 `RouteQueueEntry.of(context)` finds the current page's entry without walking

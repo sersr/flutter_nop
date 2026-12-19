@@ -11,7 +11,7 @@
 
 - [doc/change_notifier.md](./doc/change_notifier.md) — 状态、provider、`watch`、生命周期
 - [doc/router.md](./doc/router.md) — 路由、导航、状态恢复、Web 历史
-- [router_demo](https://github.com/sersr/router_demo) — 示例应用
+- [example](./example/README.md) — 可运行的 NRouter + change_notifier 示例
 
 ## 安装
 
@@ -523,15 +523,20 @@ dev_dependencies:
 ```
 
 ```dart
+import 'package:flutter_nop/router.dart';
 import 'package:nop/nop.dart';
 
-part 'routes.g.dart';
+part 'router.g.dart';
 
 @RouterMain(
+  restorationId: 'app',
   page: HomePage,
-  pages: [RouterPage(page: DetailPage)],
+  pages: [
+    RouterPage(name: 'detail', page: DetailPage, requiredGroupId: true),
+    RouterPage(name: 'settings', page: SettingsPage, requiredGroupId: true),
+  ],
 )
-abstract class _Routes {}
+NRouter get appRouter => Routes.router;
 ```
 
 ```bash
@@ -539,7 +544,7 @@ dart run build_runner build --delete-conflicting-outputs
 ```
 
 ```dart
-Routes.init(restorationId: 'app');
+Routes.init();
 final router = Routes.router;
 
 MaterialApp.router(
@@ -548,7 +553,7 @@ MaterialApp.router(
 );
 
 // 每次调用都返回一个只能使用一次的 RouterAction
-final entry = NavRoutes.detail(id: '42').go();
+final entry = NavRoutes.detail(id: '42', groupId: NPage.newGroupKey).go();
 ```
 
 完整 API、结果、重定向、错误页、状态恢复、Web `updateLocation`、自定义页面和
@@ -558,4 +563,4 @@ final entry = NavRoutes.detail(id: '42').go();
 
 - [doc/change_notifier.md](./doc/change_notifier.md) — 完整的状态 / provider 指南
 - [doc/router.md](./doc/router.md) — 完整的路由指南
-- [router_demo](https://github.com/sersr/router_demo) — 可运行的示例应用
+- [example](./example/README.md) — 可运行的 NRouter + change_notifier 示例

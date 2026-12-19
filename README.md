@@ -11,7 +11,7 @@ Full guides:
 
 - [doc/change_notifier.md](./doc/change_notifier.md) — state, providers, `watch`, lifecycle
 - [doc/router.md](./doc/router.md) — routes, navigation, restoration, web history
-- [router_demo](https://github.com/sersr/router_demo) — example app
+- [example](./example/README.md) — runnable NRouter + change_notifier demo
 
 ## Install
 
@@ -536,15 +536,20 @@ dev_dependencies:
 ```
 
 ```dart
+import 'package:flutter_nop/router.dart';
 import 'package:nop/nop.dart';
 
-part 'routes.g.dart';
+part 'router.g.dart';
 
 @RouterMain(
+  restorationId: 'app',
   page: HomePage,
-  pages: [RouterPage(page: DetailPage)],
+  pages: [
+    RouterPage(name: 'detail', page: DetailPage, requiredGroupId: true),
+    RouterPage(name: 'settings', page: SettingsPage, requiredGroupId: true),
+  ],
 )
-abstract class _Routes {}
+NRouter get appRouter => Routes.router;
 ```
 
 ```bash
@@ -552,7 +557,7 @@ dart run build_runner build --delete-conflicting-outputs
 ```
 
 ```dart
-Routes.init(restorationId: 'app');
+Routes.init();
 final router = Routes.router;
 
 MaterialApp.router(
@@ -561,7 +566,7 @@ MaterialApp.router(
 );
 
 // every call returns a single-use RouterAction
-final entry = NavRoutes.detail(id: '42').go();
+final entry = NavRoutes.detail(id: '42', groupId: NPage.newGroupKey).go();
 ```
 
 See [doc/router.md](./doc/router.md) for the full API, results, redirects,
@@ -571,4 +576,4 @@ error pages, restoration, web `updateLocation`, custom pages and caveats.
 
 - [doc/change_notifier.md](./doc/change_notifier.md) — complete state/provider guide
 - [doc/router.md](./doc/router.md) — complete router guide
-- [router_demo](https://github.com/sersr/router_demo) — runnable demo app
+- [example](./example/README.md) — runnable NRouter + change_notifier demo
