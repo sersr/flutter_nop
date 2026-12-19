@@ -502,13 +502,6 @@ class RouteQueueEntry with _RouteQueueEntryMixin implements LogPretty {
 
   bool get isTopPage => _queue?._current == this;
 
-  Object? getGroup(Type t) {
-    if (nPage.groupList.contains(t)) {
-      return groupId;
-    }
-    return null;
-  }
-
   ValueKey<String> _pageKey;
   ValueKey<String> get pageKey => _pageKey;
 
@@ -548,6 +541,11 @@ class RouteQueueEntry with _RouteQueueEntryMixin implements LogPretty {
     final queue = RouteRestorable.maybeOf(context)?.delegate.routeQueue;
 
     return queue?.getEntry(route);
+  }
+
+  static Object? getGroup(BuildContext context) {
+    final entry = RouteQueueEntry.of(context);
+    return entry?.groupId;
   }
 
   RouteQueueEntryPage? _page;

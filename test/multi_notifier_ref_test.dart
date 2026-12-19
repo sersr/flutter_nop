@@ -119,9 +119,7 @@ void main() {
   testWidgets('unmounting the watching widget releases the node immediately', (
     tester,
   ) async {
-    final creator = MultiNotifierRef<int, String>(
-      (ref) => ref.params.length,
-    );
+    final creator = MultiNotifierRef<int, String>((ref) => ref.params.length);
 
     await tester.pumpWidget(
       Directionality(
@@ -138,43 +136,46 @@ void main() {
     expect(creator.isEmpty, isTrue);
   });
 
-  test('async creates and recomputes independent instances per params', () async {
-    final source = ValueNotifierRef(10);
-    var built = 0;
-    final creator = MultiNotifierRefAsync<int, String>((ref) async {
-      built++;
-      return source.watchRef(ref) + ref.params.codeUnitAt(0);
-    });
-    final a = Ref();
-    final b = Ref();
+  test(
+    'async creates and recomputes independent instances per params',
+    () async {
+      final source = ValueNotifierRef(10);
+      var built = 0;
+      final creator = MultiNotifierRefAsync<int, String>((ref) async {
+        built++;
+        return source.watchRef(ref) + ref.params.codeUnitAt(0);
+      });
+      final a = Ref();
+      final b = Ref();
 
-    expect(await creator.valueAsync('a'), 107);
-    expect(await creator.valueAsync('b'), 108);
-    expect(built, 2);
-    expect(creator.length, 2);
-    expect(creator.contains('a'), isTrue);
-    expect(creator.value('a'), 107);
+      expect(await creator.valueAsync('a'), 107);
+      expect(await creator.valueAsync('b'), 108);
+      expect(built, 2);
+      expect(creator.length, 2);
+      expect(creator.contains('a'), isTrue);
+      expect(creator.value('a'), 107);
 
-    expect(creator.watchRef(a, 'a'), 107);
-    expect(creator.watchRef(b, 'b'), 108);
-    expect(built, 2);
+      expect(creator.watchRef(a, 'a'), 107);
+      expect(creator.watchRef(b, 'b'), 108);
+      expect(built, 2);
 
-    source.value = 20;
-    await Future<void>.delayed(Duration.zero);
+      source.value = 20;
+      await Future<void>.delayed(Duration.zero);
 
-    expect(creator.watchRef(a, 'a'), 117);
-    expect(creator.watchRef(b, 'b'), 118);
-    expect(built, 4);
-    expect(await creator.valueAsync('a'), 117);
+      expect(creator.watchRef(a, 'a'), 117);
+      expect(creator.watchRef(b, 'b'), 118);
+      expect(built, 4);
+      expect(await creator.valueAsync('a'), 117);
 
-    expect(creator.disposeKey('a'), isTrue);
-    expect(creator.contains('a'), isFalse);
-    expect(creator.value('a'), isNull);
-    expect(creator.length, 1);
+      expect(creator.disposeKey('a'), isTrue);
+      expect(creator.contains('a'), isFalse);
+      expect(creator.value('a'), isNull);
+      expect(creator.length, 1);
 
-    creator.dispose();
-    expect(creator.isEmpty, isTrue);
-  });
+      creator.dispose();
+      expect(creator.isEmpty, isTrue);
+    },
+  );
 
   test('async valueAsync caches and refresh recomputes', () async {
     var built = 0;

@@ -9,9 +9,10 @@ part of 'notifier_scope.dart';
 ///
 /// Objects shared across pages belong in an app-level scope instead.
 final class PageScope {
-  PageScope({this.debugLabel});
+  PageScope({this.debugLabel, this.groupId});
 
   final String? debugLabel;
+  final Object? groupId;
 
   static final _scopesByNavigator = Expando<List<WeakReference<PageScope>>>();
 
@@ -236,19 +237,42 @@ extension PageScopeContextExt on BuildContext {
   T readPage<T extends Object>(
     PageInstanceCreator<T> creator, {
     Object? group,
-    Object? key,
+    bool autoGroup = true,
   }) {
-    return creator.read(pageScope, group: group, key: key);
+    return creator.read(
+      pageScope,
+      group: _resolveGroup(this, group, autoGroup),
+    );
   }
 
   T readPageParams<T extends Object, P extends Object>(
     PageInstanceCreatorParams<T, P> creator,
     P params, {
     Object? group,
-    Object? key,
+    bool autoGroup = true,
   }) {
-    return creator.read(pageScope, params, group: group, key: key);
+    return creator.read(
+      pageScope,
+      params,
+      group: _resolveGroup(this, group, autoGroup),
+    );
   }
+}
+
+Object? _resolveGroup(
+  BuildContext context,
+  Object? group,
+  bool autoGroup,
+) {
+  if (group != null) return group;
+  if (!autoGroup) return null;
+  return RouteQueueEntry.getGroup(context);
+}
+
+Object? _resolveScopeGroup(PageScope scope, Object? group, bool autoGroup) {
+  if (group != null) return group;
+  if (!autoGroup) return null;
+  return scope.groupId;
 }
 
 /// Creates and caches one non-parameterized object.
@@ -263,15 +287,26 @@ final class PageInstanceCreator<T extends Object> {
 
   final T Function() _create;
   final bool _shared;
-  final _sharedValues = <(Object? group, Object? key), _SharedEntry>{};
+  final _sharedValues = <Object?, _SharedEntry>{};
 
   bool get isShared => _shared;
 
-  T watch(BuildContext context, {Object? group, Object? key}) {
-    return read(PageScope.of(context), group: group, key: key);
+  T watch(
+    BuildContext context, {
+    Object? group,
+    bool autoGroup = true,
+  }) {
+    return read(
+      PageScope.of(context),
+      group: _resolveGroup(context, group, autoGroup),
+    );
   }
 
-  T watchProvider(ProviderBase owner, {Object? group, Object? key}) {
+  T watchProvider(
+    ProviderBase owner, {
+    Object? group,
+    bool autoGroup = true,
+  }) {
     final scope = owner._pageScope;
     if (scope == null) {
       throw StateError(
@@ -279,41 +314,40 @@ final class PageInstanceCreator<T extends Object> {
         'a PageScope.',
       );
     }
-    return read(scope, group: group, key: key);
+    return read(scope, group: _resolveScopeGroup(scope, group, autoGroup));
   }
 
-  T read(PageScope scope, {Object? group, Object? key}) {
-    if (!_shared) return scope.read(this, (group, key), _create);
+  T read(PageScope scope, {Object? group}) {
+    if (!_shared) return scope.read(this, group, _create);
     scope._ensureActive();
-    final cacheKey = (group, key);
-    if (_sharedValues[cacheKey] case final existing?) {
+    if (_sharedValues[group] case final existing?) {
       scope._retainShared(existing);
       return existing.value as T;
     }
-    final host = PageScope(debugLabel: 'shared');
+    final host = PageScope(debugLabel: 'shared', groupId: group);
     final T instance;
     try {
-      instance = host.read(this, cacheKey, _create);
+      instance = host.read(this, group, _create);
     } catch (_) {
       host.dispose();
       rethrow;
     }
     late final _SharedEntry entry;
     entry = _SharedEntry(instance, () {
-      if (identical(_sharedValues[cacheKey], entry)) {
-        _sharedValues.remove(cacheKey);
+      if (identical(_sharedValues[group], entry)) {
+        _sharedValues.remove(group);
       }
       host.dispose();
     });
-    _sharedValues[cacheKey] = entry;
+    _sharedValues[group] = entry;
     scope._retainShared(entry);
     return instance;
   }
 
-  T? value(PageScope scope, {Object? group, Object? key}) {
-    if (!_shared) return scope.value<T>(this, (group, key));
+  T? value(PageScope scope, {Object? group}) {
+    if (!_shared) return scope.value<T>(this, group);
     scope._ensureActive();
-    return _sharedValues[(group, key)]?.value as T?;
+    return _sharedValues[group]?.value as T?;
   }
 }
 
@@ -328,15 +362,29 @@ final class PageInstanceCreatorParams<T extends Object, P extends Object> {
 
   final T Function(P params) _create;
   final bool _shared;
-  final _sharedValues = <(Object? group, Object? key), _SharedEntry>{};
+  final _sharedValues = <(Object? group, P params), _SharedEntry>{};
 
   bool get isShared => _shared;
 
-  T watch(BuildContext context, P params, {Object? group, Object? key}) {
-    return read(PageScope.of(context), params, group: group, key: key);
+  T watch(
+    BuildContext context,
+    P params, {
+    Object? group,
+    bool autoGroup = true,
+  }) {
+    return read(
+      PageScope.of(context),
+      params,
+      group: _resolveGroup(context, group, autoGroup),
+    );
   }
 
-  T watchProvider(ProviderBase owner, P params, {Object? group, Object? key}) {
+  T watchProvider(
+    ProviderBase owner,
+    P params, {
+    Object? group,
+    bool autoGroup = true,
+  }) {
     final scope = owner._pageScope;
     if (scope == null) {
       throw StateError(
@@ -344,18 +392,22 @@ final class PageInstanceCreatorParams<T extends Object, P extends Object> {
         'by a PageScope.',
       );
     }
-    return read(scope, params, group: group, key: key);
+    return read(
+      scope,
+      params,
+      group: _resolveScopeGroup(scope, group, autoGroup),
+    );
   }
 
-  T read(PageScope scope, P params, {Object? group, Object? key}) {
-    final cacheKey = (group, key ?? params);
+  T read(PageScope scope, P params, {Object? group}) {
+    final cacheKey = (group, params);
     if (!_shared) return scope.read(this, cacheKey, () => _create(params));
     scope._ensureActive();
     if (_sharedValues[cacheKey] case final existing?) {
       scope._retainShared(existing);
       return existing.value as T;
     }
-    final host = PageScope(debugLabel: 'shared');
+    final host = PageScope(debugLabel: 'shared', groupId: group);
     final T instance;
     try {
       instance = host.read(this, cacheKey, () => _create(params));
@@ -375,8 +427,8 @@ final class PageInstanceCreatorParams<T extends Object, P extends Object> {
     return instance;
   }
 
-  T? value(PageScope scope, P params, {Object? group, Object? key}) {
-    final cacheKey = (group, key ?? params);
+  T? value(PageScope scope, P params, {Object? group}) {
+    final cacheKey = (group, params);
     if (!_shared) return scope.value<T>(this, cacheKey);
     scope._ensureActive();
     return _sharedValues[cacheKey]?.value as T?;

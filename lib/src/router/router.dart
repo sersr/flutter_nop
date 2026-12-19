@@ -224,4 +224,9 @@ class NRouter implements RouterConfig<RouteQueue> {
   void maybePop([Object? result]) {
     routerDelegate.maybePop(result);
   }
+
+  static Object? getGroup(BuildContext context) {
+    final entry = RouteQueueEntry.of(context);
+    return entry?.groupId;
+  }
 }

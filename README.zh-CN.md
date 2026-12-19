@@ -446,11 +446,11 @@ final user = PageInstanceCreatorParams<UserController, String>(
   (params) => UserController(params),
 );
 
-user.watch(context, '42');                    // 当前页面作用域，key 为 ('42')
-user.watch(context, '42', group: 'editor');   // 独立缓存条目
-user.watch(context, '42', key: 'shared');     // `key` 覆盖 `params`
-user.read(scope, '42');                       // 一次性读取，不建立边
-user.value(scope, '42');                      // 查看，未创建时返回 null
+user.watch(context, '42');                      // (路由 group, '42')
+user.watch(context, '42', group: 'editor');    // (editor, '42')
+user.watch(context, '42', autoGroup: false);    // (null, '42')
+user.read(scope, '42');                         // 一次性读取，不建立边
+user.value(scope, '42');                        // 查看，未创建时返回 null
 ```
 
 - `PageInstanceCreator` 的工厂不接收 `Ref`；`PageInstanceCreatorParams` 的工厂
@@ -459,8 +459,13 @@ user.value(scope, '42');                      // 查看，未创建时返回 nul
   跨页面作用域共享同一个实例。
 - `ProviderBase` 钩子：`onInit`、`onDispose`、`mounted`、`isClosed`；
   `mounted` 在所属作用域存活期间为 true。
+- 带 `BuildContext` 的读取（`watch`、`readPage`）默认 `autoGroup: true`，
+  自动从 `RouteQueueEntry.getGroup(context)` 获取 `group`；显式传入 `group`
+  时以显式值为准，`autoGroup: false` 则保持 `null`。
+- `watchProvider` 遵循同样的 `autoGroup` 规则，从 owner 的 `PageScope.groupId`
+  获取。
 - 调用 `creator.value(scope, ...)` / `creator.read(scope, ...)` 时，要传入与
-  watch 时相同的 `group` / `key` / `params`。
+  watch 时相同的 `group` / `params`。
 - 失败的工厂不会被缓存；下一次读取会重试。
 - `MultiNotifierRef` 按 key 创建 `NotifierRef` 多实例。
 

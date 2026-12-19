@@ -50,12 +50,7 @@ void main() {
 
     scope.dispose();
     expect(scope.isDisposed, isTrue);
-    expect(events, [
-      'cleanup:last',
-      'dispose:98',
-      'dispose:97',
-      'dispose:0',
-    ]);
+    expect(events, ['cleanup:last', 'dispose:98', 'dispose:97', 'dispose:0']);
     expect(() => creator.read(scope), throwsStateError);
     scope.dispose();
   });
@@ -74,6 +69,65 @@ void main() {
 
     scope.addCleanup(() => events.add('late'));
     expect(events, ['notifier:dispose', 'late']);
+  });
+
+  test('group separates cache entries', () {
+    var created = 0;
+    final creator = PageInstanceCreator<_Controller>(
+      () => _Controller(++created, []),
+    );
+    final paramsCreator = PageInstanceCreatorParams<_Controller, String>(
+      (name) => _Controller(name.codeUnitAt(0) + created++, []),
+    );
+    final scope = PageScope();
+
+    final a = creator.read(scope, group: 'a');
+    final b = creator.read(scope, group: 'b');
+    expect(identical(a, b), isFalse);
+    expect(creator.value(scope, group: 'a'), same(a));
+    expect(creator.value(scope, group: 'b'), same(b));
+    expect(creator.value(scope), isNull);
+
+    final x = paramsCreator.read(scope, 'x', group: 'a');
+    expect(paramsCreator.read(scope, 'x', group: 'b'), isNot(same(x)));
+    expect(paramsCreator.value(scope, 'x', group: 'a'), same(x));
+    expect(paramsCreator.value(scope, 'x', group: 'b'), isNot(same(x)));
+    scope.dispose();
+  });
+
+  testWidgets('context reads resolve group from the route entry by default', (
+    tester,
+  ) async {
+    var created = 0;
+    final creator = PageInstanceCreator<_Controller>(
+      () => _Controller(++created, []),
+    );
+    late BuildContext pageContext;
+
+    await tester.pumpWidget(
+      ProviderContainer(
+        child: Builder(
+          builder: (context) {
+            pageContext = context;
+            return const SizedBox();
+          },
+        ),
+      ),
+    );
+
+    final auto = pageContext.readPage(creator);
+    expect(identical(pageContext.readPage(creator), auto), isTrue);
+    expect(pageContext.maybePageScope, isNotNull);
+
+    final grouped = pageContext.readPage(creator, group: 'editor');
+    expect(identical(grouped, auto), isFalse);
+    expect(identical(pageContext.readPage(creator, group: 'editor'), grouped),
+        isTrue);
+
+    final noAuto = pageContext.readPage(creator, autoGroup: false);
+    expect(identical(noAuto, auto), isTrue);
+
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('ProviderContainer disposes owned objects when the page leaves', (
@@ -121,7 +175,10 @@ void main() {
             final controller = context.readPage(creator);
             expect(identical(context.readPage(creator), controller), isTrue);
             final a = context.readPageParams(paramsCreator, 'a');
-            expect(identical(context.readPageParams(paramsCreator, 'a'), a), isTrue);
+            expect(
+              identical(context.readPageParams(paramsCreator, 'a'), a),
+              isTrue,
+            );
             return const SizedBox();
           },
         ),
@@ -189,57 +246,59 @@ void main() {
     expect(events, ['dispose:9']);
   });
 
-  testWidgets('nested navigator overlay falls back through the root navigator', (
-    tester,
-  ) async {
-    late BuildContext pageContext;
-    late BuildContext dialogContext;
-    final nestedKey = GlobalKey<NavigatorState>();
+  testWidgets(
+    'nested navigator overlay falls back through the root navigator',
+    (tester) async {
+      late BuildContext pageContext;
+      late BuildContext dialogContext;
+      final nestedKey = GlobalKey<NavigatorState>();
 
-    await tester.pumpWidget(
-      Directionality(
-        textDirection: TextDirection.ltr,
-        child: Navigator(
-          onGenerateRoute: (_) => PageRouteBuilder(
-            pageBuilder: (context, animation, secondaryAnimation) {
-              return ProviderContainer(
-                child: Builder(
-                  builder: (context) {
-                    pageContext = context;
-                    return Navigator(
-                      key: nestedKey,
-                      onGenerateRoute: (_) => PageRouteBuilder(
-                        pageBuilder: (context, animation, secondaryAnimation) {
-                          return const SizedBox();
-                        },
-                      ),
-                    );
-                  },
-                ),
-              );
-            },
+      await tester.pumpWidget(
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: Navigator(
+            onGenerateRoute: (_) => PageRouteBuilder(
+              pageBuilder: (context, animation, secondaryAnimation) {
+                return ProviderContainer(
+                  child: Builder(
+                    builder: (context) {
+                      pageContext = context;
+                      return Navigator(
+                        key: nestedKey,
+                        onGenerateRoute: (_) => PageRouteBuilder(
+                          pageBuilder:
+                              (context, animation, secondaryAnimation) {
+                                return const SizedBox();
+                              },
+                        ),
+                      );
+                    },
+                  ),
+                );
+              },
+            ),
           ),
         ),
-      ),
-    );
+      );
 
-    final pageScope = pageContext.pageScope;
-    nestedKey.currentState!.push(
-      PageRouteBuilder(
-        pageBuilder: (context, animation, secondaryAnimation) {
-          dialogContext = context;
-          return const SizedBox();
-        },
-      ),
-    );
-    await tester.pump();
-    await tester.pump();
+      final pageScope = pageContext.pageScope;
+      nestedKey.currentState!.push(
+        PageRouteBuilder(
+          pageBuilder: (context, animation, secondaryAnimation) {
+            dialogContext = context;
+            return const SizedBox();
+          },
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
 
-    expect(PageScope.maybeOf(dialogContext), same(pageScope));
+      expect(PageScope.maybeOf(dialogContext), same(pageScope));
 
-    await tester.pumpWidget(const SizedBox());
-    expect(pageScope.isDisposed, isTrue);
-  });
+      await tester.pumpWidget(const SizedBox());
+      expect(pageScope.isDisposed, isTrue);
+    },
+  );
 
   test('shared creators ref-count across page scopes', () {
     final events = <String>[];
@@ -314,15 +373,11 @@ void main() {
       );
     }
 
-    await tester.pumpWidget(
-      Column(children: [page(1), page(2)]),
-    );
+    await tester.pumpWidget(Column(children: [page(1), page(2)]));
     expect(identical(first, second), isTrue);
     expect(events, isEmpty);
 
-    await tester.pumpWidget(
-      Column(children: [page(2)]),
-    );
+    await tester.pumpWidget(Column(children: [page(2)]));
     expect(events, isEmpty);
     expect(identical(first, second), isTrue);
 
@@ -337,51 +392,108 @@ void main() {
     expect(events, ['dispose:1', 'dispose:2']);
   });
 
-  test('PageInstanceCreator drives ProviderBase init and disposal lifecycle', () {
-    final events = <String>[];
-    final creator = PageInstanceCreator<_ScopeLifecycle>(
-      () => _ScopeLifecycle(events),
+  test(
+    'PageInstanceCreator drives ProviderBase init and disposal lifecycle',
+    () {
+      final events = <String>[];
+      final creator = PageInstanceCreator<_ScopeLifecycle>(
+        () => _ScopeLifecycle(events),
+      );
+      final scope = PageScope();
+      final controller = creator.read(scope);
+
+      expect(controller.mounted, isTrue);
+      expect(controller.mountedInInit, isTrue);
+      expect(events, ['init']);
+
+      scope.dispose();
+      expect(controller.mounted, isFalse);
+      expect(events, ['init', 'dispose:unmounted']);
+    },
+  );
+
+  test(
+    'shared ProviderBase keeps its dependency through watchProvider(this)',
+    () {
+      final events = <String>[];
+      late PageInstanceCreator<_ScopeDependency> dependencyCreator;
+      final ownerCreator = PageInstanceCreator<_ScopeOwner>.shared(() {
+        return _ScopeOwner(dependencyCreator, events);
+      });
+      dependencyCreator = PageInstanceCreator<_ScopeDependency>.shared(
+        () => _ScopeDependency(events),
+      );
+
+      final scopeA = PageScope(debugLabel: 'a');
+      final scopeB = PageScope(debugLabel: 'b');
+      final ownerA = ownerCreator.read(scopeA);
+      final ownerB = ownerCreator.read(scopeB);
+      expect(identical(ownerA, ownerB), isTrue);
+      expect(identical(ownerA.dependency, ownerA.dependency), isTrue);
+      expect(events, ['dep:init', 'owner:init']);
+
+      scopeA.dispose();
+      expect(events, ['dep:init', 'owner:init']);
+
+      scopeB.dispose();
+      expect(events, [
+        'dep:init',
+        'owner:init',
+        'owner:dispose',
+        'dep:dispose',
+      ]);
+    },
+  );
+
+  test('watchProvider resolves autoGroup from the owner page scope', () {
+    final deps = <_ScopeDependency>[];
+    final dependencyCreator = PageInstanceCreator<_ScopeDependency>.shared(
+      () {
+        final dependency = _ScopeDependency([]);
+        deps.add(dependency);
+        return dependency;
+      },
     );
-    final scope = PageScope();
-    final controller = creator.read(scope);
-
-    expect(controller.mounted, isTrue);
-    expect(controller.mountedInInit, isTrue);
-    expect(events, ['init']);
-
-    scope.dispose();
-    expect(controller.mounted, isFalse);
-    expect(events, ['init', 'dispose:unmounted']);
-  });
-
-  test('shared ProviderBase keeps its dependency through watchProvider(this)', () {
-    final events = <String>[];
-    late PageInstanceCreator<_ScopeDependency> dependencyCreator;
-    final ownerCreator = PageInstanceCreator<_ScopeOwner>.shared(() {
-      return _ScopeOwner(dependencyCreator, events);
-    });
-    dependencyCreator = PageInstanceCreator<_ScopeDependency>.shared(
-      () => _ScopeDependency(events),
+    final ownerCreator = PageInstanceCreator<_ScopeOwner>(
+      () => _ScopeOwner(dependencyCreator, []),
     );
 
-    final scopeA = PageScope(debugLabel: 'a');
-    final scopeB = PageScope(debugLabel: 'b');
+    final scopeA = PageScope(debugLabel: 'a', groupId: 'g1');
+    final scopeB = PageScope(debugLabel: 'b', groupId: 'g1');
+    final scopeC = PageScope(debugLabel: 'c', groupId: 'g2');
+
     final ownerA = ownerCreator.read(scopeA);
     final ownerB = ownerCreator.read(scopeB);
-    expect(identical(ownerA, ownerB), isTrue);
-    expect(identical(ownerA.dependency, ownerA.dependency), isTrue);
-    expect(events, ['dep:init', 'owner:init']);
+    final ownerC = ownerCreator.read(scopeC);
+
+    expect(deps, hasLength(2));
+    expect(identical(ownerA.dependency, ownerB.dependency), isTrue);
+    expect(identical(ownerA.dependency, ownerC.dependency), isFalse);
+
+    final scopeD = PageScope(debugLabel: 'd', groupId: 'g1');
+    final ownerD = ownerCreator.read(scopeD);
+    final explicitCreator = PageInstanceCreator<_ScopeOwner>(
+      () => _ScopeOwner(dependencyCreator, [], group: 'g2'),
+    );
+    final explicit = explicitCreator.read(
+      PageScope(debugLabel: 'e', groupId: 'g1'),
+    );
+    expect(identical(ownerD.dependency, ownerA.dependency), isTrue);
+    expect(identical(explicit.dependency, ownerC.dependency), isTrue);
+
+    final noAutoCreator = PageInstanceCreator<_ScopeOwner>(
+      () => _ScopeOwner(dependencyCreator, [], autoGroup: false),
+    );
+    final noAuto = noAutoCreator.read(
+      PageScope(debugLabel: 'f', groupId: 'g1'),
+    );
+    expect(identical(noAuto.dependency, ownerA.dependency), isFalse);
+    expect(deps, hasLength(3));
 
     scopeA.dispose();
-    expect(events, ['dep:init', 'owner:init']);
-
     scopeB.dispose();
-    expect(events, [
-      'dep:init',
-      'owner:init',
-      'owner:dispose',
-      'dep:dispose',
-    ]);
+    scopeC.dispose();
+    scopeD.dispose();
   });
 }
 
@@ -416,15 +528,26 @@ final class _ScopeDependency extends ProviderBase {
 }
 
 final class _ScopeOwner extends ProviderBase {
-  _ScopeOwner(this.dependencyCreator, this.events);
+  _ScopeOwner(
+    this.dependencyCreator,
+    this.events, {
+    this.group,
+    this.autoGroup = true,
+  });
 
   final PageInstanceCreator<_ScopeDependency> dependencyCreator;
   final List<String> events;
+  final Object? group;
+  final bool autoGroup;
   late _ScopeDependency dependency;
 
   @override
   void onInit() {
-    dependency = dependencyCreator.watchProvider(this);
+    dependency = dependencyCreator.watchProvider(
+      this,
+      group: group,
+      autoGroup: autoGroup,
+    );
     events.add('owner:init');
   }
 

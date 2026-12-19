@@ -5,19 +5,24 @@ part of 'notifier_scope.dart';
 /// Creates a [PageScope] exposed to descendants through [PageScopeProvider]
 /// and disposes it when this widget leaves the tree.
 class ProviderContainer extends StatefulWidget {
-  const new({super.key, required this.child});
+  const new({super.key, required this.child, this.groupId});
   final Widget child;
+  final Object? groupId;
 
   @override
   State<ProviderContainer> createState() => _ProviderContainerState();
 }
 
 class _ProviderContainerState extends State<ProviderContainer> {
-  final _pageScope = PageScope(debugLabel: 'ProviderContainer');
+  late final PageScope _pageScope;
 
   @override
   void initState() {
     super.initState();
+    _pageScope = PageScope(
+      debugLabel: 'ProviderContainer',
+      groupId: widget.groupId,
+    );
     PageScope._registerScope(context, _pageScope);
   }
 

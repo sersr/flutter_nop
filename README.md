@@ -459,11 +459,11 @@ final user = PageInstanceCreatorParams<UserController, String>(
   (params) => UserController(params),
 );
 
-user.watch(context, '42');                    // cache key ('42') in this page scope
-user.watch(context, '42', group: 'editor');   // separate cache entry
-user.watch(context, '42', key: 'shared');     // `key` overrides `params` in the key
-user.read(scope, '42');                       // one-shot read, no edge
-user.value(scope, '42');                      // peek, null before built
+user.watch(context, '42');                      // (route group, '42') in this scope
+user.watch(context, '42', group: 'editor');    // (editor, '42')
+user.watch(context, '42', autoGroup: false);    // (null, '42')
+user.read(scope, '42');                         // one-shot read, no edge
+user.value(scope, '42');                        // peek, null before built
 ```
 
 - `PageInstanceCreator` factories take no `Ref`; `PageInstanceCreatorParams`
@@ -472,8 +472,13 @@ user.value(scope, '42');                      // peek, null before built
   instance across page scopes with lease counting.
 - `ProviderBase` hooks: `onInit`, `onDispose`, `mounted`, `isClosed`.
   `mounted` is true while the owning scope is alive.
+- Context reads (`watch`, `readPage`) resolve `group` from
+  `RouteQueueEntry.getGroup(context)` by default (`autoGroup: true`); an explicit
+  `group` takes precedence, and `autoGroup: false` keeps it `null`.
+- `watchProvider` follows the same `autoGroup` rules, resolving from the
+  owner's `PageScope.groupId`.
 - Read `creator.value(scope, ...)` / `creator.read(scope, ...)` with the same
-  `group` / `key` / `params` you watched with.
+  `group` / `params` you watched with.
 - A failed factory is not cached; the next read retries.
 - `MultiNotifierRef` creates keyed `NotifierRef` instances.
 

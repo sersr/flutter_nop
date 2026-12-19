@@ -174,8 +174,9 @@ final class SettingController extends ProviderBase {
 final controller = SettingController.provider.watch(context);
 ```
 
-`PageInstanceCreator` takes a zero-argument factory; `PageInstanceCreatorParams`
-takes a `T Function(P params)` factory and keys the cache by `(group, key ?? params)`.
+`PageInstanceCreator` takes a zero-argument factory and keys the cache by
+`group`; `PageInstanceCreatorParams` takes a `T Function(P params)` factory and
+keys the cache by `(group, params)`.
 
 ### Normal and shared creators
 
@@ -211,8 +212,11 @@ true while that scope is alive.
 
 ### Cache keys
 
-Every read accepts optional `group` / `key`; with parameters, `params` comes
-first and `key` overrides it in the cache key:
+Every read accepts an optional `group`; with parameters, `params` comes after
+`group` in the cache key. Context reads (`watch`, `readPage`, `readPageParams`)
+and `watchProvider` default `autoGroup` to `true`: context reads resolve `group`
+from `RouteQueueEntry.getGroup(context)`, while `watchProvider` resolves it from
+the owner's `PageScope.groupId`:
 
 ```dart
 final profileCreator =
@@ -220,11 +224,11 @@ final profileCreator =
   ProfileController.new,
 );
 
-profileCreator.watch(context, 'abc');                   // cache key: (null, 'abc')
-profileCreator.read(scope, 'abc');                      // one-shot read
-profileCreator.value(scope, 'abc');                     // peek, never builds
-profileCreator.watch(context, 'abc', group: 'editor');  // (editor, 'abc')
-profileCreator.watch(context, 'abc', key: 'shared');    // (null, 'shared')
+profileCreator.watch(context, 'abc');                    // cache key: (entry group, 'abc')
+profileCreator.read(scope, 'abc');                       // one-shot read
+profileCreator.value(scope, 'abc');                      // peek, never builds
+profileCreator.watch(context, 'abc', group: 'editor');    // (editor, 'abc')
+profileCreator.watch(context, 'abc', autoGroup: false);  // (null, 'abc')
 ```
 
 A `PageInstanceCreator` factory takes no `Ref` and has no `withoutRef` variant
