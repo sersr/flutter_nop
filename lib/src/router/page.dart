@@ -163,7 +163,7 @@ class NPageMain extends NPage {
 
 mixin RouteQueueEntryPage<T> on Page<T> {
   RouteQueueEntry get entry;
-  Duration get transitionDuration => const Duration(milliseconds: 300);
+  Duration get transitionDuration => const Duration(milliseconds: 500);
 
   @override
   PopInvokedWithResultCallback<T> get onPopInvoked => _popInvoked;
@@ -185,6 +185,7 @@ class MaterialIgnorePage<T> extends MaterialPage<T> with RouteQueueEntryPage {
     super.name,
     super.arguments,
     super.restorationId,
+    this.transitionDuration = const .new(milliseconds: 500),
   });
 
   @override
@@ -192,6 +193,9 @@ class MaterialIgnorePage<T> extends MaterialPage<T> with RouteQueueEntryPage {
 
   @override
   String? get name => entry.path;
+
+  @override
+  final Duration transitionDuration;
 
   @override
   Route<T> createRoute(BuildContext context) {
