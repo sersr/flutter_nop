@@ -479,7 +479,7 @@ import 'package:flutter_nop/router.dart';
 
 final appRoutes = NPageMain(
   path: '/',
-  pageBuilder: (entry) => MaterialIgnorePage(
+  pageBuilder: (entry) => NRouterPage(
     key: entry.pageKey,
     entry: entry,
     child: const HomePage(),
@@ -487,7 +487,7 @@ final appRoutes = NPageMain(
   pages: [
     NPage(
       path: 'detail/:id',
-      pageBuilder: (entry) => MaterialIgnorePage(
+      pageBuilder: (entry) => NRouterPage(
         key: entry.pageKey,
         entry: entry,
         child: DetailPage(id: entry.params['id'] as String),

@@ -174,8 +174,8 @@ mixin RouteQueueEntryPage<T> on Page<T> {
   }
 }
 
-class MaterialIgnorePage<T> extends MaterialPage<T> with RouteQueueEntryPage {
-  const MaterialIgnorePage({
+class NRouterPage<T> extends MaterialPage<T> with RouteQueueEntryPage {
+  const NRouterPage({
     required this.entry,
     required super.child,
     super.maintainState,
@@ -199,7 +199,7 @@ class MaterialIgnorePage<T> extends MaterialPage<T> with RouteQueueEntryPage {
 
   @override
   Route<T> createRoute(BuildContext context) {
-    return _MaterialIgnorePageRoute(
+    return _NRouterPageRoute(
       page: this,
       allowSnapshotting: allowSnapshotting,
     );
@@ -255,21 +255,119 @@ final class RouteQueueEntryScope extends InheritedWidget {
   }
 }
 
-class _MaterialIgnorePageRoute<T> extends PageRoute<T>
+class _NRouterPageRoute<T> extends PageRoute<T>
     with MaterialRouteTransitionMixin<T> {
-  _MaterialIgnorePageRoute({
-    required MaterialIgnorePage<T> page,
+  _NRouterPageRoute({
+    required NRouterPage<T> page,
     super.allowSnapshotting,
   }) : super(settings: page);
 
-  MaterialIgnorePage<T> get _page => settings as MaterialIgnorePage<T>;
+  NRouterPage<T> get _page => settings as NRouterPage<T>;
 
   @override
   Duration get transitionDuration => _page.transitionDuration;
 
+  bool _waiting = false;
+  bool _disposed = false;
+  bool _wasOffstage = false;
+  int _transitionToken = 0;
+
+  bool get _deferTransition =>
+      _page.entry.nPage.deferTransition ||
+      _page.entry.transitionTasks.isNotEmpty;
+
+  @override
+  TickerFuture didPush() {
+    if (!_deferTransition) return super.didPush();
+
+    final token = ++_transitionToken;
+    _waiting = true;
+    _wasOffstage = false;
+    _startDeferredPush(token);
+    // The navigator can treat this push as settled right away; the route
+    // itself still holds the transition at 0 until the deferred start.
+    return TickerFuture.complete();
+  }
+
+  Future<void> _startDeferredPush(int token) async {
+    // Frame 1 builds and lays out the page and lets it register transition
+    // tasks from initState/build.
+    await SchedulerBinding.instance.endOfFrame;
+    if (!_canStart(token)) return;
+
+    // HeroController keeps a route whose animation is still at 0 offstage for
+    // its first frame and puts it back onstage in a post-frame callback. Wait
+    // one more frame so the page is actually painted before the tasks are
+    // awaited and the transition starts.
+    if (_wasOffstage) {
+      _wasOffstage = false;
+      await SchedulerBinding.instance.endOfFrame;
+      if (!_canStart(token)) return;
+    }
+
+    final tasks = _page.entry.transitionTasks;
+    if (tasks.isNotEmpty) {
+      final wait = Future.wait<void>(tasks).then<void>((_) {});
+      final timeout = _page.entry.nPage.transitionTimeout;
+      await (timeout > Duration.zero
+          ? wait.timeout(timeout, onTimeout: () {})
+          : wait);
+    }
+    if (!_canStart(token)) return;
+
+    _waiting = false;
+    super.didPush();
+  }
+
+  @override
+  void changedInternalState() {
+    if (offstage) _wasOffstage = true;
+    super.changedInternalState();
+  }
+
+  bool _canStart(int token) {
+    return !_disposed && _waiting && token == _transitionToken && isActive;
+  }
+
+  void _cancelDeferredPush() {
+    _waiting = false;
+    _transitionToken++;
+  }
+
+  /// A new route covered this one before its transition started: finish it
+  /// immediately instead of animating a hidden route later.
+  void _completeDeferredPush() {
+    _cancelDeferredPush();
+    final c = controller;
+    if (c != null && !c.isCompleted) {
+      c.value = c.upperBound;
+    }
+  }
+
+  @override
+  bool didPop(T? result) {
+    _cancelDeferredPush();
+    return super.didPop(result);
+  }
+
+  @override
+  void didChangeNext(Route<dynamic>? nextRoute) {
+    if (nextRoute != null && _waiting) {
+      _completeDeferredPush();
+    }
+    super.didChangeNext(nextRoute);
+  }
+
+  @override
+  void dispose() {
+    _cancelDeferredPush();
+    _disposed = true;
+    super.dispose();
+  }
+
   @override
   Widget buildContent(BuildContext context) {
-    return MaterialIgnorePage.wrap(context, _page.entry, _page.child, this);
+    return NRouterPage.wrap(context, _page.entry, _page.child, this);
   }
 
   @override
@@ -312,6 +410,8 @@ class NPage {
     required this.pageBuilder,
     this.useGroupId = false,
     this.redirectBuilder,
+    this.deferTransition = false,
+    this.transitionTimeout = const Duration(milliseconds: 200),
   });
 
   final bool isPrimary;
@@ -321,9 +421,23 @@ class NPage {
 
   final RedirectBuilder? redirectBuilder;
 
+  /// When true, pushing this page keeps the transition at its start until the
+  /// page's first frame has been rendered and every task registered with
+  /// [RouteQueueEntry.holdTransition] during that first frame has settled.
+  ///
+  /// Transitions that are invisible at t=0 (the defaults for Material and
+  /// Cupertino page transitions) show the previous page motionless while
+  /// waiting.
+  final bool deferTransition;
+
+  /// Upper bound for waiting on tasks registered with
+  /// [RouteQueueEntry.holdTransition]. The transition starts normally once the
+  /// timeout expires.
+  final Duration transitionTimeout;
+
   static final errorNPage = NPage(
     pageBuilder: (entry) {
-      return MaterialIgnorePage(
+      return NRouterPage(
         entry: entry,
         child: ColoredBox(
           color: Colors.white,

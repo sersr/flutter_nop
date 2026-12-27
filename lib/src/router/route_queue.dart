@@ -667,6 +667,30 @@ mixin _RouteQueueEntryMixin {
   bool get isAlone => _pre == null && _next == null;
   bool get attached => _queue != null;
 
+  final _transitionTasks = <Future<void>>[];
+
+  /// Registers an async task that must settle before this entry's push
+  /// transition starts.
+  ///
+  /// With [NPage.deferTransition] enabled, tasks registered while the page
+  /// renders its first frame (for example from `initState`) are collected by
+  /// `_NRouterPageRoute` before the transition animation begins. Tasks
+  /// registered before the push (for example in a `pageBuilder` or on
+  /// [RouterAction.baseEntry]) enable the deferral by themselves.
+  ///
+  /// Tasks registered after the push has started are ignored, as are task
+  /// errors; both never block navigation. Waiting is bounded by
+  /// [NPage.transitionTimeout].
+  void holdTransition(Future<void> task) {
+    // Attach the error handler right away so a task failing before the route
+    // reads [transitionTasks] is not reported as an unhandled async error.
+    _transitionTasks.add(task.then<void>((_) {}, onError: (_, _) {}));
+  }
+
+  List<Future<void>> get transitionTasks => _transitionTasks.isEmpty
+      ? const <Future<void>>[]
+      : List<Future<void>>.unmodifiable(_transitionTasks);
+
   Completer<dynamic>? _completer;
   dynamic _result;
 

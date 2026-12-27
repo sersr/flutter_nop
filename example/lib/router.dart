@@ -33,7 +33,7 @@ NRouter get appRouter => Routes.router;
 /// Not part of the route tree: an `isErrorPage` NPage used by the error entry.
 final errorPage = NPage(
   path: '/error',
-  pageBuilder: (entry) => MaterialIgnorePage(
+  pageBuilder: (entry) => NRouterPage(
     key: entry.pageKey,
     entry: entry,
     child: ErrorPage(location: entry.path),

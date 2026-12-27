@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 RouteQueueEntryPage _builder(RouteQueueEntry entry) {
-  return MaterialIgnorePage(child: const SizedBox(), entry: entry);
+  return NRouterPage(child: const SizedBox(), entry: entry);
 }
 
 NPageMain _buildRoot() {

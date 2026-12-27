@@ -18,7 +18,7 @@ R _printZoned<R>(R Function() body) {
 void main() {
   test('router test', () {
     RouteQueueEntryPage builder(RouteQueueEntry entry) {
-      return MaterialIgnorePage(child: const SizedBox(), entry: entry);
+      return NRouterPage(child: const SizedBox(), entry: entry);
     }
 
     _printZoned(() {

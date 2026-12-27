@@ -337,7 +337,7 @@ router wraps each route entry in a `ProviderContainer`, so a page's normal
 `PageInstanceCreator.shared` instances stay alive while at least one reading
 page scope holds a lease and dispose when the last one goes.
 
-What is left of the route side is not about providers: `MaterialIgnorePage.wrap`
+What is left of the route side is not about providers: `NRouterPage.wrap`
 puts the route's child inside a `RouteQueueEntryScope`, so the subtree can find
 the entry and its `ModalRoute` without walking up, and an optional restoration
 scope carries the bucket down.

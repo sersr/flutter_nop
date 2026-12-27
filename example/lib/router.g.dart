@@ -42,7 +42,7 @@ class Routes {
       pageBuilder: (entry) {
         var id = entry.params['id'];
         var tab = entry.queryParams['tab'];
-        return MaterialIgnorePage(
+        return NRouterPage(
           key: entry.pageKey,
           entry: entry,
           child: DetailPage(id: id, tab: tab),
@@ -56,7 +56,7 @@ class Routes {
       redirectBuilder: redirectLegacy,
       pageBuilder: (entry) {
         var id = entry.params['id'];
-        return MaterialIgnorePage(
+        return NRouterPage(
           key: entry.pageKey,
           entry: entry,
           child: LegacyPage(id: id),
@@ -74,7 +74,7 @@ class Routes {
         if (vip is! bool?) {
           vip = jsonDecodeCustom(vip);
         }
-        return MaterialIgnorePage(
+        return NRouterPage(
           key: entry.pageKey,
           entry: entry,
           child: ProfilePage(name: name, from: from, vip: vip),
@@ -86,7 +86,7 @@ class Routes {
       useGroupId: true,
       path: 'settings',
       pageBuilder: (entry) {
-        return MaterialIgnorePage(
+        return NRouterPage(
           key: entry.pageKey,
           entry: entry,
           child: const SettingsPage(),
@@ -99,7 +99,7 @@ class Routes {
       pages: [__detail, __legacy, __profile, __settings],
       path: '/',
       pageBuilder: (entry) {
-        return MaterialIgnorePage(
+        return NRouterPage(
           key: entry.pageKey,
           entry: entry,
           child: const HomePage(),

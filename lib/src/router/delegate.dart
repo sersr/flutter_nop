@@ -273,6 +273,9 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
     );
 
     assert(newEntry.pageKey == entry.pageKey);
+    if (!identical(newEntry, entry)) {
+      newEntry._transitionTasks.addAll(entry._transitionTasks);
+    }
     return newEntry;
   }
 

@@ -18,7 +18,7 @@ The router lives in `lib/src/router/`; import it with
 | `RouteQueueEntry` | `route_queue.dart` | one page in the stack: path, params, query, key, id, `popped` future |
 | `RouteQueueEntryStateMixin` | `route_queue.dart` | restores/hooks an entry from a page `State` |
 | `RouteQueueEntryScope` | `page.dart` | inherited scope exposing the entry and its `ModalRoute` to the page subtree |
-| `MaterialIgnorePage` / `RouteQueueEntryPage` | `page.dart` | default page class and page mixin that removes its entry when popped |
+| `NRouterPage` / `RouteQueueEntryPage` | `page.dart` | default page class and page mixin that removes its entry when popped |
 | `NRouterJsonTransfrom` | `page.dart` | encodes/decodes non-primitive route values |
 
 Contents: [1 model](#1-model) · [2 route tree](#2-route-tree) ·
@@ -55,7 +55,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_nop/router.dart';
 
 RouteQueueEntryPage buildPage(RouteQueueEntry entry, Widget child) {
-  return MaterialIgnorePage(key: entry.pageKey, entry: entry, child: child);
+  return NRouterPage(key: entry.pageKey, entry: entry, child: child);
 }
 
 final homePage = NPage(
@@ -265,6 +265,52 @@ final entry = action.go();
 A `RouterAction` is single-use: calling `go` / `goUntil` / `goReplacement` a
 second time throws `StateError`. Create a new action for every navigation.
 
+### Deferred transitions
+
+Set `deferTransition: true` on an `NPage` (generated with
+`RouterPage(deferTransition: true)`) to hold the push transition at its start
+until the page's first frame has been rendered and its page-scoped init work
+has settled:
+
+```dart
+final detailPage = NPage(
+  path: 'detail/:id',
+  deferTransition: true,
+  pageBuilder: (entry) => NRouterPage(
+    key: entry.pageKey,
+    entry: entry,
+    child: const DetailPage(),
+  ),
+);
+
+class _DetailPageState extends State<DetailPage> {
+  @override
+  void initState() {
+    super.initState();
+    // Registers a task during the page's first frame.
+    RouteQueueEntry.of(context)?.holdTransition(_load());
+  }
+
+  Future<void> _load() async {
+    await controller.load();
+  }
+}
+```
+
+While waiting, the route's animation stays at 0: the new page has been built,
+laid out and painted, the previous page remains motionless, and Material /
+Cupertino transitions are still invisible at t=0. Once the first frame ends
+and every `holdTransition` task settles (or `NPage.transitionTimeout`, 200 ms
+by default, expires), the transition plays normally from 0. Task errors are
+ignored and late registrations are ignored, so waiting never blocks or breaks
+navigation.
+
+A task registered before the push (for example in a `pageBuilder` or on
+`RouterAction.baseEntry.holdTransition(task)`) enables the deferral without
+`deferTransition`. The same frame is skipped if the page is popped, removed or
+covered by another route while waiting. Custom pages that do not use
+`NRouterPage` do not get this behavior.
+
 ## 5. Results and entry lifecycle
 
 - `entry.popped` completes when the entry is popped, removed or replaced. If
@@ -290,7 +336,7 @@ second time throws `StateError`. Create a new action for every navigation.
 
 `RouteQueueEntry.of(context)` finds the current page's entry without walking
 to `ModalRoute` (it uses `RouteQueueEntryScope` installed by
-`MaterialIgnorePage.wrap`). It returns `null` outside a router page.
+`NRouterPage.wrap`). It returns `null` outside a router page.
 
 ```dart
 final entry = RouteQueueEntry.of(context);
@@ -464,7 +510,7 @@ browser location or URL.
 
 ## 9. Custom pages
 
-`MaterialIgnorePage` is the standard page: it creates a
+`NRouterPage` is the standard page: it creates a
 `PageRoute` with material transitions and wraps the child in
 `RouteQueueEntryScope` plus the restoration bucket. It ignores pointer input
 while its transition animation is running.
@@ -503,8 +549,8 @@ final sheetPage = NPage(
 The page must pass `key: entry.pageKey` somewhere in its page settings chain
 (`ModalBottomSheetRoute(settings: settings)` forwards the `Page` here) so the
 `Navigator` keeps identity stable across queue refreshes. Generated code
-provides this automatically for `MaterialIgnorePage`; a custom `pageBuilder`
-should either use `MaterialIgnorePage(key: entry.pageKey, entry: entry, ...)`
+provides this automatically for `NRouterPage`; a custom `pageBuilder`
+should either use `NRouterPage(key: entry.pageKey, entry: entry, ...)`
 or create a page whose `key` is `entry.pageKey`.
 
 ## 10. Full example
@@ -519,7 +565,7 @@ void main() {
 
 final appRoutes = NPageMain(
   path: '/',
-  pageBuilder: (entry) => MaterialIgnorePage(
+  pageBuilder: (entry) => NRouterPage(
     key: entry.pageKey,
     entry: entry,
     child: const HomePage(),
@@ -527,7 +573,7 @@ final appRoutes = NPageMain(
   pages: [
     NPage(
       path: 'detail/:id',
-      pageBuilder: (entry) => MaterialIgnorePage(
+      pageBuilder: (entry) => NRouterPage(
         key: entry.pageKey,
         entry: entry,
         child: DetailPage(id: entry.params['id'] as String),
@@ -535,7 +581,7 @@ final appRoutes = NPageMain(
     ),
     NPage(
       path: 'settings',
-      pageBuilder: (entry) => MaterialIgnorePage(
+      pageBuilder: (entry) => NRouterPage(
         key: entry.pageKey,
         entry: entry,
         child: const SettingsPage(),
@@ -593,7 +639,7 @@ class HomePage extends StatelessWidget {
 
 final settingsPage = NPage(
   path: 'settings',
-  pageBuilder: (entry) => MaterialIgnorePage(
+  pageBuilder: (entry) => NRouterPage(
     key: entry.pageKey,
     entry: entry,
     child: const SettingsPage(),
@@ -692,5 +738,5 @@ class SettingsPage extends StatelessWidget {
   key (or the `RouteQueueEntryPage` mixin) the `Navigator` treats refreshed
   pages as new routes and pop syncing breaks.
 - **`RouteQueueEntry.of(context)` uses the inherited scope** installed by
-  `MaterialIgnorePage.wrap`; outside a router page it returns `null`. Call it
+  `NRouterPage.wrap`; outside a router page it returns `null`. Call it
   from `didChangeDependencies` or `build`, not before the widget is mounted.
