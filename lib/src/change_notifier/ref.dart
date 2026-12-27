@@ -179,6 +179,8 @@ mixin RefListenableMixin {
 
   void _watchNotifier(ChangeNotifier notifier) => _mount(notifier);
 
+  void _watchRebuildable(Rebuildable rebuildable) => _mount(rebuildable);
+
   /// Registers [reader] as reading this node.
   ///
   /// [reader] is a typed owner: an element context, a ref, a notifier, or a

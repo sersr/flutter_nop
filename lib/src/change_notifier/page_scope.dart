@@ -259,11 +259,7 @@ extension PageScopeContextExt on BuildContext {
   }
 }
 
-Object? _resolveGroup(
-  BuildContext context,
-  Object? group,
-  bool autoGroup,
-) {
+Object? _resolveGroup(BuildContext context, Object? group, bool autoGroup) {
   if (group != null) return group;
   if (!autoGroup) return null;
   return RouteQueueEntry.getGroup(context);
@@ -282,8 +278,8 @@ Object? _resolveScopeGroup(PageScope scope, Object? group, bool autoGroup) {
 /// every [PageScope] that reads it: each scope holds a lease, and the instance
 /// is disposed once the last reading page scope is disposed.
 final class PageInstanceCreator<T extends Object> {
-  PageInstanceCreator(this._create) : _shared = false;
-  PageInstanceCreator.shared(this._create) : _shared = true;
+  new(this._create) : _shared = false;
+  new shared(this._create) : _shared = true;
 
   final T Function() _create;
   final bool _shared;
@@ -291,22 +287,14 @@ final class PageInstanceCreator<T extends Object> {
 
   bool get isShared => _shared;
 
-  T watch(
-    BuildContext context, {
-    Object? group,
-    bool autoGroup = true,
-  }) {
+  T watch(BuildContext context, {Object? group, bool autoGroup = true}) {
     return read(
       PageScope.of(context),
       group: _resolveGroup(context, group, autoGroup),
     );
   }
 
-  T watchProvider(
-    ProviderBase owner, {
-    Object? group,
-    bool autoGroup = true,
-  }) {
+  T watchProvider(ProviderBase owner, {Object? group, bool autoGroup = true}) {
     final scope = owner._pageScope;
     if (scope == null) {
       throw StateError(
@@ -357,8 +345,8 @@ final class PageInstanceCreator<T extends Object> {
 /// [PageScope] that reads it, releasing it when the last reading page scope is
 /// disposed.
 final class PageInstanceCreatorParams<T extends Object, P extends Object> {
-  PageInstanceCreatorParams(this._create) : _shared = false;
-  PageInstanceCreatorParams.shared(this._create) : _shared = true;
+  new(this._create) : _shared = false;
+  new shared(this._create) : _shared = true;
 
   final T Function(P params) _create;
   final bool _shared;

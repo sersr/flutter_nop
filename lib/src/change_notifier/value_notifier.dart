@@ -167,6 +167,12 @@ mixin ChangeNotifierRefBase<T> on RefListenableMixin, CloseableMixin {
     return readValue();
   }
 
+  /// Reads the value and records an edge to [rebuildable].
+  T watchRebuildable(Rebuildable rebuildable) {
+    _watchRebuildable(rebuildable);
+    return readValue();
+  }
+
   @override
   void onDependentsChanged() {}
 
