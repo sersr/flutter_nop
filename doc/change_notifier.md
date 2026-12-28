@@ -141,6 +141,10 @@ recompute once; reading `value` on a synchronous node while stale computes right
 away instead of waiting for that microtask. `NotifierRefAsync.value` only returns
 the cached value, so use `valueAsync` when the fresh one is needed now.
 
+Derived nodes notify their readers only when the computed value changes (`!=`).
+The first value and a recovery after an error always publish. `refresh()` forces
+a recompute and republishes even when the recomputed value is equal.
+
 An owner must call `dispose()` on a standalone derived node: it holds edges on
 everything it read and, for the async one, up to one timer.
 

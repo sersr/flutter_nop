@@ -41,6 +41,9 @@ mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
   Duration get retryDuration;
 
   var _isDirty = true;
+  var _hasValue = false;
+  var _forceNotify = false;
+  var _failed = false;
 
   /// An upstream this node read has changed: mark dirty and queue a recompute.
   ///
@@ -72,6 +75,7 @@ mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
   @override
   void refresh() {
     if (_closed) return;
+    _forceNotify = true;
     _isDirty = false;
     handleInvalidated();
   }
@@ -80,6 +84,7 @@ mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
 
   void _setError() {
     _isError = true;
+    _failed = true;
     _retryFuture();
   }
 
@@ -132,6 +137,21 @@ mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
     _retryCompleter = null;
   }
 
+  /// Stores a freshly computed [value] and returns whether readers should be
+  /// notified. First values, recovery from an error, forced [refresh]es and
+  /// changed values publish; a recompute with an equal value stays quiet.
+  bool _publish(T value) {
+    final shouldNotify =
+        !_hasValue || _failed || _forceNotify || _value != value;
+    _value = value;
+    _hasValue = true;
+    _forceNotify = false;
+    _failed = false;
+    _error = null;
+    _isDirty = false;
+    return shouldNotify;
+  }
+
   Timer? _retryTimer;
   void _schedule() {
     if (!_isDirty) return;
@@ -180,14 +200,17 @@ mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
       }
 
       if (gen == _generation) {
-        _value = value;
-        _error = null;
-        _isDirty = false;
+        final next = value as T;
+        final shouldNotify = _publish(next);
+        _completeValue(next);
+        if (shouldNotify) invalidateDependents();
+      } else {
+        _completeValue(_value ?? value as T);
+        invalidateDependents();
       }
-      _completeValue(_value ?? value as T);
-      invalidateDependents();
     } catch (e, s) {
       if (gen == _generation) {
+        _forceNotify = false;
         _setError();
         _isDirty = true;
       }
@@ -210,14 +233,16 @@ mixin NotifierScopeRefMixin<T> on RefListenableMixin, NotifierRefMixin {
     try {
       final value = run() as T;
       if (gen == _generation) {
-        _value = value;
-        _error = null;
+        final shouldNotify = _publish(value);
         _completeValue(value);
+        if (shouldNotify) invalidateDependents();
+      } else {
+        invalidateDependents();
       }
-      invalidateDependents();
       return value;
     } catch (e, s) {
       if (gen == _generation) {
+        _forceNotify = false;
         _setError();
         _isDirty = true;
       }
@@ -316,10 +341,8 @@ class NotifierRefAsync<T>
         (v) {
           if (gen == _generation) {
             _pending = null;
-            _value = v;
-            _error = null;
-            _isDirty = false;
-            invalidateDependents();
+            final shouldNotify = _publish(v);
+            if (shouldNotify) invalidateDependents();
             _completeValue(v);
           }
         },
@@ -329,6 +352,7 @@ class NotifierRefAsync<T>
           // inventing a value.
           if (gen == _generation) {
             _pending = null;
+            _forceNotify = false;
             _setError();
             _isDirty = true;
           }
