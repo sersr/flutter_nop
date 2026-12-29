@@ -199,10 +199,7 @@ class NRouterPage<T> extends MaterialPage<T> with RouteQueueEntryPage {
 
   @override
   Route<T> createRoute(BuildContext context) {
-    return _NRouterPageRoute(
-      page: this,
-      allowSnapshotting: allowSnapshotting,
-    );
+    return _NRouterPageRoute(page: this, allowSnapshotting: allowSnapshotting);
   }
 
   static Widget wrap(
@@ -257,10 +254,8 @@ final class RouteQueueEntryScope extends InheritedWidget {
 
 class _NRouterPageRoute<T> extends PageRoute<T>
     with MaterialRouteTransitionMixin<T> {
-  _NRouterPageRoute({
-    required NRouterPage<T> page,
-    super.allowSnapshotting,
-  }) : super(settings: page);
+  _NRouterPageRoute({required NRouterPage<T> page, super.allowSnapshotting})
+    : super(settings: page);
 
   NRouterPage<T> get _page => settings as NRouterPage<T>;
 
@@ -312,6 +307,7 @@ class _NRouterPageRoute<T> extends PageRoute<T>
       await (timeout > Duration.zero
           ? wait.timeout(timeout, onTimeout: () {})
           : wait);
+      await SchedulerBinding.instance.endOfFrame;
     }
     if (!_canStart(token)) return;
 
@@ -411,7 +407,7 @@ class NPage {
     this.useGroupId = false,
     this.redirectBuilder,
     this.deferTransition = false,
-    this.transitionTimeout = const Duration(milliseconds: 200),
+    this.transitionTimeout = const Duration(milliseconds: 500),
   });
 
   final bool isPrimary;
