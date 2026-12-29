@@ -82,6 +82,27 @@ extension NsMapExt<K, V> on ValueListenableRefMixin<Map<K, V>> {
   }
 }
 
+/// `.aSet` on a set.
+extension SetExt<E> on Set<E> {
+  ASet<E> get aSet {
+    return .val(this);
+  }
+}
+
+/// `.aSet` on a notifier that already holds a set.
+extension NsValueNotifierSetExt<E> on ValueNotifier<Set<E>> {
+  ASet<E> get aSet {
+    return .notifier(this);
+  }
+}
+
+/// `.aSet` on a node that holds a set.
+extension NsSetExt<E> on ValueListenableRefMixin<Set<E>> {
+  ASet<E> get aSet {
+    return .new(this);
+  }
+}
+
 /// `.ns` on a builder that also receives the [Ref].
 extension NsBuilderExt on ProviderCallback {
   Ns get ns {

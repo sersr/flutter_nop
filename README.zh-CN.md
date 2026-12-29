@@ -64,10 +64,11 @@ final optional = 'x'.valN;              // AV<String?>
 final loading = false.val;              // AV<bool>
 final items = <String>[].val.aList;     // AList<String>
 final scores = <String, int>{}.val.aMap; // AMap<String, int>
+final tags = <String>{}.val.aSet;        // ASet<String>
 ```
 
-`AList` / `AMap` 是基于 `ValueNotifierRef` 的扩展类型：修改它们（例如
-`items.add(...)`、`scores['a'] = 1`）只会通知一次。
+`AList` / `AMap` / `ASet` 是基于 `ValueNotifierRef` 的扩展类型：修改它们（例如
+`items.add(...)`、`scores['a'] = 1`、`tags.add('x')`）只会通知一次。
 
 ### 2. 派生状态
 

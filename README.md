@@ -64,10 +64,12 @@ final optional = 'x'.valN;              // AV<String?>
 final loading = false.val;              // AV<bool>
 final items = <String>[].val.aList;     // AList<String>
 final scores = <String, int>{}.val.aMap; // AMap<String, int>
+final tags = <String>{}.val.aSet;        // ASet<String>
 ```
 
-`AList` / `AMap` are extension types over a `ValueNotifierRef`: mutating them
-(`items.add(...)`, `scores['a'] = 1`) publishes once.
+`AList` / `AMap` / `ASet` are extension types over a `ValueNotifierRef`:
+mutating them (`items.add(...)`, `scores['a'] = 1`, `tags.add('x')`) publishes
+once.
 
 ### 2. Derived state
 

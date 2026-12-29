@@ -9,7 +9,7 @@ Everything described here lives in `lib/src/change_notifier/`.
 
 | Piece | File | Responsibility |
 | --- | --- | --- |
-| `ValueNotifierRef` / `ValueListenableRef` / `AList` / `AMap` | `value_notifier.dart`, `notifier_list.dart`, `notifier_map.dart` | observable state |
+| `ValueNotifierRef` / `ValueListenableRef` / `AList` / `AMap` / `ASet` | `value_notifier.dart`, `notifier_list.dart`, `notifier_map.dart`, `notifier_set.dart` | observable state |
 | `NotifierRef` / `NotifierRefAsync` / `MultiNotifierRef` | `notifier.dart`, `multi_notifier_ref.dart` | derived (computed) state and keyed multi-instance nodes |
 | `NotifyScope` (`.ns`) | `notify_scope.dart` | the element that owns a `Ref` and rebuilds |
 | `RefListenableMixin` / `RefNodeMixin` | `ref.dart`, `ref_node.dart` | dependents, cascade, the node's own `childRef` |
@@ -78,13 +78,15 @@ final maybe = 'x'.valN;         // ValueNotifierRef<String?>
 final empty = 'x'.valInitNull;  // ValueNotifierRef<String?> starting at null
 final items = <String>[].val.aList;    // AList<String>
 final index = <String, int>{}.val.aMap; // AMap<String, int>
+final tags = <String>{}.val.aSet;       // ASet<String>
 ```
 
 `ValueNotifierRef` is a node with its own value: `value = v` publishes (watched
-elements first, then dependents). `AList` / `AMap` are extension types over it
-and notify after a mutation — most mutators publish unconditionally, so
+elements first, then dependents). `AList` / `AMap` / `ASet` are extension types
+over it and notify after a mutation — most mutators publish unconditionally, so
 `addAll([])` still notifies; comparing mutators (`clear()` on an empty list,
-`remove()` of a missing element, `AMap[]=` with an identical value) stay silent.
+`remove()` of a missing element, `AMap[]=` with an identical value, and
+no-op set mutations such as adding an existing element) stay silent.
 
 Mutators publish as part of the mutation, not before it, so a listener always
 sees the new value.
@@ -354,7 +356,8 @@ scope carries the bucket down.
   edge out, and `scope.read(creator)` or `creator.read(scope)` for no edge.
 - `watch` returns the object or value itself, not a handle.
 - `AList` / `AMap` mostly publish unconditionally, so mutators can be used to
-  force a refresh from the outside.
+  force a refresh from the outside. `ASet` only notifies when membership
+  actually changes.
 - A `Ref` you build yourself is yours to `dispose()`; refs created by `.ns` are
   disposed by the element.
 - A derived `NotifierRef` has no owner: call `dispose()` when the object that
