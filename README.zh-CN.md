@@ -555,6 +555,10 @@ MaterialApp.router(
 
 // 每次调用都返回一个只能使用一次的 RouterAction
 final entry = NavRoutes.detail(id: '42', groupId: NPage.newGroupKey).go();
+// 移除条目直到 (entry) => true，再推入新页面
+NavRoutes.homePage().pushAndRemoveUntil((entry) => entry.nPage.fullPath == '/');
+// 移除全部条目，使新页面成为栈底首页
+NavRoutes.homePage().goRemoveAll();
 ```
 
 完整 API、结果、重定向、错误页、状态恢复、Web `updateLocation`、自定义页面和

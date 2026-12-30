@@ -260,10 +260,35 @@ final action = NavRoutes.detail(id: '42', groupId: NPage.newGroupKey);
 final entry = action.go();
 // action.goReplacement(result: 'replaced');
 // action.goUntil((entry, route) => entry?.nPage.fullPath == '/home');
+// action.pushAndRemoveUntil((entry) => entry.nPage.fullPath == '/home');
+// action.goRemoveAll();
 ```
 
-A `RouterAction` is single-use: calling `go` / `goUntil` / `goReplacement` a
-second time throws `StateError`. Create a new action for every navigation.
+A `RouterAction` is single-use: calling `go` / `goUntil` / `goReplacement` /
+`pushAndRemoveUntil` / `goRemoveAll` a second time throws `StateError`. Create a
+new action for every navigation.
+
+`pushAndRemoveUntil(EntryFn test)` behaves like
+`Navigator.pushAndRemoveUntil`: it pushes the action's page and removes entries
+from the top while `test(entry)` returns `false`, stopping at the first entry
+where it returns `true` (that entry stays along with everything below it). If
+`test` never returns `true`, every entry is removed. The queue is updated in a
+single step, so the old entries complete in the same frame.
+
+Unlike `goUntil`, `pushAndRemoveUntil` works on the route queue rather than
+`Navigator.popUntil`. Pageless routes that are above the kept page — dialogs,
+bottom sheets, or routes pushed directly with `Navigator.push` — are removed as
+well; pageless routes attached to pages below the kept one are left untouched.
+When every entry is removed, all pageless routes are removed too.
+
+`goRemoveAll()` is shorthand for `pushAndRemoveUntil((_) => false)`: it removes
+every existing entry and makes the pushed page the root (first) page of the
+stack:
+
+```dart
+// e.g. after signing in: clear login/splash pages and make home the root
+NavRoutes.homePage().goRemoveAll();
+```
 
 ### Deferred transitions
 

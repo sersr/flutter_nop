@@ -569,6 +569,10 @@ MaterialApp.router(
 
 // every call returns a single-use RouterAction
 final entry = NavRoutes.detail(id: '42', groupId: NPage.newGroupKey).go();
+// remove entries until (entry) => true, then push
+NavRoutes.homePage().pushAndRemoveUntil((entry) => entry.nPage.fullPath == '/');
+// remove every entry, making home the root page
+NavRoutes.homePage().goRemoveAll();
 ```
 
 See [doc/router.md](./doc/router.md) for the full API, results, redirects,

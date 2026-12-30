@@ -7,9 +7,17 @@ class _RouteQueueObserver extends NavigatorObserver {
   Route? _topRoute;
   Route? get topRoute => _topRoute;
 
+  /// Routes currently in the navigator history, bottom to top. Unlike the
+  /// route queue this also contains pageless routes such as dialogs, bottom
+  /// sheets and routes pushed directly with `Navigator.push`.
+  final routes = <Route>[];
+
   @override
   void didPush(Route route, Route? previousRoute) {
     if (route.isCurrent) _topRoute = route;
+
+    final index = previousRoute == null ? -1 : routes.indexOf(previousRoute);
+    routes.insert(index < 0 ? routes.length : index + 1, route);
   }
 
   @override
@@ -21,6 +29,15 @@ class _RouteQueueObserver extends NavigatorObserver {
     } else if (newRoute?.isCurrent ?? false) {
       _topRoute = newRoute;
     }
+
+    final index = oldRoute == null ? -1 : routes.indexOf(oldRoute);
+    if (newRoute == null) {
+      if (oldRoute != null) routes.remove(oldRoute);
+    } else if (index >= 0) {
+      routes[index] = newRoute;
+    } else {
+      routes.add(newRoute);
+    }
   }
 
   @override
@@ -31,6 +48,7 @@ class _RouteQueueObserver extends NavigatorObserver {
     if (identical(route, _topRoute) || (previousRoute?.isCurrent ?? false)) {
       _topRoute = previousRoute;
     }
+    routes.remove(route);
   }
 
   @override
@@ -40,6 +58,7 @@ class _RouteQueueObserver extends NavigatorObserver {
     if (identical(route, _topRoute) || (previousRoute?.isCurrent ?? false)) {
       _topRoute = previousRoute;
     }
+    routes.remove(route);
   }
 }
 
@@ -168,6 +187,14 @@ class RouteQueue with ChangeNotifier, _RouteQueueMixin {
     if (update) _updateRouteInfo();
   }
 
+  /// Removes the entries above [keep] (or every entry when [keep] is null)
+  /// and inserts [newEntry] on top in a single update.
+  void removeAboveAndInsert(RouteQueueEntry newEntry, RouteQueueEntry? keep) {
+    while (_current != null && !identical(_current, keep)) {
+      _current!._removeCurrent(refresh: false, update: false);
+    }
+    insert(newEntry);
+  }
   // RouteQueueEntry? _removeUntil(UntilFn test, bool ignore) {
   //   final current = _current;
   //   RouteQueueEntry? entry = current;

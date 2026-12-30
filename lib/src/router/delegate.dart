@@ -532,6 +532,57 @@ class NRouterDelegate extends RouterDelegate<RouteQueue>
     navigatorKey.currentState?.pop(result);
   }
 
+  RouteQueueEntry pushAndRemoveUntil(RouteQueueEntry entry, EntryFn test) {
+    entry = _redirect(entry);
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      // Called while building: apply after the frame so the queue is not
+      // mutated during build. `entry.remove()` before the frame cancels it.
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (!entry._disposed) _applyPushAndRemoveUntil(entry, test);
+      });
+    } else {
+      _applyPushAndRemoveUntil(entry, test);
+    }
+    return entry;
+  }
+
+  void _applyPushAndRemoveUntil(RouteQueueEntry newEntry, EntryFn test) {
+    final queue = _routeQueue;
+    RouteQueueEntry? keep = queue.current;
+    while (keep != null && !test(keep)) {
+      keep = keep.pre;
+    }
+    _dismissPagelessRoutesAbove(keep);
+    queue.removeAboveAndInsert(newEntry, keep);
+  }
+
+  /// Removes pageless routes (dialogs, bottom sheets, routes pushed directly
+  /// with `Navigator.push`) that sit above [keep]'s page route. Page routes
+  /// themselves are removed through the route queue. When [keep] is null every
+  /// pageless route is removed.
+  void _dismissPagelessRoutesAbove(RouteQueueEntry? keep) {
+    final nav = navigatorKey.currentState;
+    if (nav == null) return;
+
+    final routes = List<Route>.of(_observer.routes);
+    var index = -1;
+    if (keep != null) {
+      index = routes.indexWhere((route) {
+        final settings = route.settings;
+        return settings is RouteQueueEntryPage &&
+            identical(settings.entry, keep);
+      });
+      if (index < 0) return;
+    }
+
+    for (var i = routes.length - 1; i > index; i--) {
+      final route = routes[i];
+      if (route.settings is RouteQueueEntryPage) continue;
+      nav.removeRoute(route);
+    }
+  }
+
   @override
   final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
 
@@ -577,8 +628,24 @@ class RouterAction {
 
   RouteQueueEntry goUntil(UntilFn test) {
     _ensureUnused();
-    router.routerDelegate.popUntilNav(test);
+    router.routerDelegate.popUntil(test);
     return router.routerDelegate._run(baseEntry);
+  }
+
+  /// Pushes this action's page and removes the entries on top of the stack
+  /// until [test] returns true for an entry (that entry stays, along with
+  /// everything below it). If [test] never returns true, all entries are
+  /// removed. Like [go], the pushed entry's `popped` completes when it leaves.
+  RouteQueueEntry pushAndRemoveUntil(EntryFn test) {
+    _ensureUnused();
+    return router.routerDelegate.pushAndRemoveUntil(baseEntry, test);
+  }
+
+  /// Pushes this action's page and removes every existing entry, making the
+  /// pushed page the root (first) page of the stack.
+  RouteQueueEntry goRemoveAll() {
+    _ensureUnused();
+    return router.routerDelegate.pushAndRemoveUntil(baseEntry, (_) => false);
   }
 
   RouteQueueEntry goReplacement({Object? result, bool animated = true}) {
