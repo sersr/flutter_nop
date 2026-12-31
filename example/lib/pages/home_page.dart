@@ -55,7 +55,9 @@ class HomePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('flutter_nop · NRouter + change_notifier')),
+      appBar: AppBar(
+        title: const Text('flutter_nop · NRouter + change_notifier'),
+      ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 140),
         children: [
@@ -125,13 +127,18 @@ class HomePage extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('change_notifier global state', style: theme.textTheme.titleMedium),
+                  Text(
+                    'change_notifier global state',
+                    style: theme.textTheme.titleMedium,
+                  ),
                   const SizedBox(height: 8),
                   Ns((context, ref) {
                     final dark = darkMode.watchRef(ref);
                     return Row(
                       children: [
-                        const Expanded(child: Text('Dark mode (ValueNotifierRef<bool>)')),
+                        const Expanded(
+                          child: Text('Dark mode (ValueNotifierRef<bool>)'),
+                        ),
                         Switch(
                           value: dark,
                           onChanged: (value) {
@@ -173,7 +180,10 @@ class _StackCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Current route stack (RouteQueue)', style: theme.textTheme.titleMedium),
+            Text(
+              'Current route stack (RouteQueue)',
+              style: theme.textTheme.titleMedium,
+            ),
             const SizedBox(height: 8),
             ListenableBuilder(
               listenable: appRouter.routeQueue,

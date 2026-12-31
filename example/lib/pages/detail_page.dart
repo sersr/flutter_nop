@@ -70,7 +70,10 @@ class _DetailPageState extends State<DetailPage>
                   _InfoLine('params', '${queueEntry?.params}'),
                   _InfoLine('query', '${queueEntry?.queryParams}'),
                   _InfoLine('groupId', '$group'),
-                  _InfoLine('id / pageKey', '${queueEntry?.id} / ${queueEntry?.pageKey}'),
+                  _InfoLine(
+                    'id / pageKey',
+                    '${queueEntry?.id} / ${queueEntry?.pageKey}',
+                  ),
                   _InfoLine('isTopPage', '${queueEntry?.isTopPage}'),
                 ],
               ),
@@ -83,7 +86,10 @@ class _DetailPageState extends State<DetailPage>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('PageScope providers', style: theme.textTheme.titleMedium),
+                  Text(
+                    'PageScope providers',
+                    style: theme.textTheme.titleMedium,
+                  ),
                   const SizedBox(height: 8),
                   _CounterRow(
                     title: 'PageCounter page instance #${local.id}',
@@ -101,7 +107,8 @@ class _DetailPageState extends State<DetailPage>
                   const Divider(),
                   _CounterRow(
                     title: 'ItemController param instance #${item.id}',
-                    subtitle: 'PageInstanceCreatorParams(params=${item.params})',
+                    subtitle:
+                        'PageInstanceCreatorParams(params=${item.params})',
                     value: itemCount,
                     onIncrement: item.increment,
                   ),
@@ -116,7 +123,9 @@ class _DetailPageState extends State<DetailPage>
                           'readPage(PageCounter) -> PageCounter#${peek.id} count=${peek.count.value}',
                         );
                       },
-                      child: const Text('context.readPage one-shot PageCounter'),
+                      child: const Text(
+                        'context.readPage one-shot PageCounter',
+                      ),
                     ),
                   ),
                 ],
@@ -164,16 +173,17 @@ class _DetailPageState extends State<DetailPage>
                             LogKind.route,
                             'NavRoutes.settings().goReplacement(result: replaced ${widget.id})',
                           );
-                          NavRoutes.settings(
-                            groupId: queueEntry?.groupId,
-                          ).goReplacement(result: 'replaced ${widget.id}');
+                          NavRoutes.settings(groupId: queueEntry?.groupId)
+                              .goReplacement(result: 'replaced ${widget.id}');
                         },
                         child: const Text('Replace with settings'),
                       ),
                       OutlinedButton(
                         onPressed: () {
                           AppLog.add(LogKind.route, 'popUntil home');
-                          appRouter.popUntil((entry, route) => entry?.path == '/');
+                          appRouter.popUntil(
+                            (entry, route) => entry?.path == '/',
+                          );
                         },
                         child: const Text('popUntil home'),
                       ),

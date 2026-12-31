@@ -93,8 +93,7 @@ class _LogOverlayState extends State<LogOverlay> {
                     return _expanded
                         ? _ExpandedLogPanel(
                             entries: entries,
-                            onCollapse: () =>
-                                setState(() => _expanded = false),
+                            onCollapse: () => setState(() => _expanded = false),
                           )
                         : Align(
                             alignment: Alignment.centerRight,
@@ -145,11 +144,7 @@ class _CollapsedLogBar extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 6),
-              Icon(
-                Icons.expand_less,
-                size: 18,
-                color: scheme.onInverseSurface,
-              ),
+              Icon(Icons.expand_less, size: 18, color: scheme.onInverseSurface),
             ],
           ),
         ),
@@ -198,10 +193,7 @@ class _ExpandedLogPanel extends StatelessWidget {
                   ),
                 ),
                 const Spacer(),
-                TextButton(
-                  onPressed: AppLog.clear,
-                  child: const Text('Clear'),
-                ),
+                TextButton(onPressed: AppLog.clear, child: const Text('Clear')),
                 IconButton(
                   key: const ValueKey('collapse-log'),
                   onPressed: onCollapse,

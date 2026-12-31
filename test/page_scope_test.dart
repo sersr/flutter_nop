@@ -121,8 +121,10 @@ void main() {
 
     final grouped = pageContext.readPage(creator, group: 'editor');
     expect(identical(grouped, auto), isFalse);
-    expect(identical(pageContext.readPage(creator, group: 'editor'), grouped),
-        isTrue);
+    expect(
+      identical(pageContext.readPage(creator, group: 'editor'), grouped),
+      isTrue,
+    );
 
     final noAuto = pageContext.readPage(creator, autoGroup: false);
     expect(identical(noAuto, auto), isTrue);
@@ -447,13 +449,11 @@ void main() {
 
   test('watchProvider resolves autoGroup from the owner page scope', () {
     final deps = <_ScopeDependency>[];
-    final dependencyCreator = PageInstanceCreator<_ScopeDependency>.shared(
-      () {
-        final dependency = _ScopeDependency([]);
-        deps.add(dependency);
-        return dependency;
-      },
-    );
+    final dependencyCreator = PageInstanceCreator<_ScopeDependency>.shared(() {
+      final dependency = _ScopeDependency([]);
+      deps.add(dependency);
+      return dependency;
+    });
     final ownerCreator = PageInstanceCreator<_ScopeOwner>(
       () => _ScopeOwner(dependencyCreator, []),
     );

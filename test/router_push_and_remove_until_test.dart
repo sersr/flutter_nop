@@ -3,10 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _ProbePage extends StatefulWidget {
-  const _ProbePage({
-    required this.label,
-    this.onInit,
-  });
+  const _ProbePage({required this.label, this.onInit});
 
   final String label;
   final void Function(BuildContext context)? onInit;
@@ -161,9 +158,9 @@ void main() {
     final a = router.routeQueue.root!.next!;
     final b = router.routeQueue.current!;
 
-    final c = harness.action('/c').pushAndRemoveUntil(
-      (entry) => entry.nPage.fullPath == '/',
-    );
+    final c = harness
+        .action('/c')
+        .pushAndRemoveUntil((entry) => entry.nPage.fullPath == '/');
 
     expect(router.routeQueue.length, 2);
     expect(router.routeQueue.root, same(root));
@@ -194,9 +191,9 @@ void main() {
     await tester.pumpAndSettle();
     final a = router.routeQueue.current!;
 
-    final b = harness.action('/b').pushAndRemoveUntil(
-      (entry) => entry.nPage.fullPath == '/a',
-    );
+    final b = harness
+        .action('/b')
+        .pushAndRemoveUntil((entry) => entry.nPage.fullPath == '/a');
 
     expect(router.routeQueue.length, 3);
     expect(a.isCompleted, false);
@@ -211,9 +208,7 @@ void main() {
 
   testWidgets('pushAndRemoveUntil action is single use', (tester) async {
     final harness = _Harness();
-    await tester.pumpWidget(
-      MaterialApp.router(routerConfig: harness.router),
-    );
+    await tester.pumpWidget(MaterialApp.router(routerConfig: harness.router));
     await tester.pump();
 
     final action = harness.action('/a');
@@ -301,9 +296,9 @@ void main() {
     await tester.pumpAndSettle();
     final dialog = await openDialog(tester, router);
 
-    final c = harness.action('/c').pushAndRemoveUntil(
-      (entry) => entry.nPage.fullPath == '/',
-    );
+    final c = harness
+        .action('/c')
+        .pushAndRemoveUntil((entry) => entry.nPage.fullPath == '/');
     await tester.pumpAndSettle();
 
     expect(dialog.closed, true);
@@ -322,9 +317,9 @@ void main() {
     await tester.pump();
     final dialog = await openDialog(tester, router);
 
-    harness.action('/c').pushAndRemoveUntil(
-      (entry) => entry.nPage.fullPath == '/',
-    );
+    harness
+        .action('/c')
+        .pushAndRemoveUntil((entry) => entry.nPage.fullPath == '/');
     await tester.pumpAndSettle();
 
     expect(dialog.closed, true);
@@ -366,9 +361,9 @@ void main() {
     router.go('/a');
     await tester.pumpAndSettle();
 
-    harness.action('/c').pushAndRemoveUntil(
-      (entry) => entry.nPage.fullPath == '/',
-    );
+    harness
+        .action('/c')
+        .pushAndRemoveUntil((entry) => entry.nPage.fullPath == '/');
     await tester.pumpAndSettle();
 
     expect(dialog.closed, true);
@@ -389,9 +384,9 @@ void main() {
     router.go('/a');
     await tester.pumpAndSettle();
 
-    harness.action('/c').pushAndRemoveUntil(
-      (entry) => entry.nPage.fullPath == '/a',
-    );
+    harness
+        .action('/c')
+        .pushAndRemoveUntil((entry) => entry.nPage.fullPath == '/a');
     await tester.pumpAndSettle();
 
     expect(dialog.closed, false);

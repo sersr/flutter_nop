@@ -5,9 +5,6 @@ import 'router.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  Routes.init(
-    observers: [LogNavigatorObserver()],
-    updateLocation: true,
-  );
+  Routes.init(observers: [LogNavigatorObserver()], updateLocation: true);
   runApp(const ExampleApp());
 }

@@ -137,9 +137,7 @@ void main() {
     expect(harness.detailAnimation.status, AnimationStatus.completed);
   });
 
-  testWidgets('deferTransition starts after transitionTimeout', (
-    tester,
-  ) async {
+  testWidgets('deferTransition starts after transitionTimeout', (tester) async {
     final task = Completer<void>();
     final harness = _Harness(
       detailTask: () => task.future,

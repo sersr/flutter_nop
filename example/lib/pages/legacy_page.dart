@@ -10,7 +10,9 @@ class LegacyPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Legacy redirect')),
-      body: Center(child: Text('/legacy/$id should redirect to /detail/old-$id')),
+      body: Center(
+        child: Text('/legacy/$id should redirect to /detail/old-$id'),
+      ),
     );
   }
 }

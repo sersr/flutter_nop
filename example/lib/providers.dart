@@ -36,12 +36,18 @@ class SharedCounter extends ProviderBase {
 
   @override
   void onInit() {
-    AppLog.add(LogKind.provider, 'SharedCounter#$id onInit (shared by route group)');
+    AppLog.add(
+      LogKind.provider,
+      'SharedCounter#$id onInit (shared by route group)',
+    );
   }
 
   @override
   void onDispose() {
-    AppLog.add(LogKind.provider, 'SharedCounter#$id onDispose (last lease released)');
+    AppLog.add(
+      LogKind.provider,
+      'SharedCounter#$id onDispose (last lease released)',
+    );
   }
 
   void increment() {
@@ -68,7 +74,10 @@ class ItemController extends ProviderParamsBase<String> {
 
   @override
   void onDispose() {
-    AppLog.add(LogKind.provider, 'ItemController#$id(params=$params) onDispose');
+    AppLog.add(
+      LogKind.provider,
+      'ItemController#$id(params=$params) onDispose',
+    );
   }
 
   void increment() {
@@ -91,7 +100,10 @@ class VisitCounter extends ProviderBase {
 
   @override
   void onInit() {
-    AppLog.add(LogKind.provider, 'VisitCounter#$id onInit (read via watchProvider)');
+    AppLog.add(
+      LogKind.provider,
+      'VisitCounter#$id onInit (read via watchProvider)',
+    );
   }
 
   @override
